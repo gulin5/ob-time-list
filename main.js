@@ -20,12 +20,18 @@ const DEFAULT_SETTINGS = {
 };
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
+const LIFE_CALLOUT_TYPE = "time-list-life";
+const LIFE_MEALS = [["breakfast", "早餐"], ["lunch", "午餐"], ["dinner", "晚餐"]];
+const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
+const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
+const LIFE_MEAL_SUMMARY = [["home", "自己做饭"], ["takeout", "点外卖"], ["out", "外出吃"]];
 
 const DEFAULT_STATE = {
   version: 1,
   tasks: [],
   activePomodoro: null,
   dismissedHabitTasks: {},
+  lifeRecords: {},
 };
 
 const PIE_COLORS = ["#5b8def", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#f97316", "#84cc16"];
@@ -246,6 +252,8 @@ class DailyTimeListPlugin extends Plugin {
 
     this.currentTab = "tasks";
     this.summaryMonth = monthKey(todayKey());
+    this.analysisMonth = monthKey(todayKey());
+    this.lifeMonth = monthKey(todayKey());
     this.summaryFocusDate = todayKey();
     this.calendarPanelMode = "month";
     this.calendarNoteCache = new Map();
@@ -306,6 +314,7 @@ class DailyTimeListPlugin extends Plugin {
     };
     this.state.activePomodoro = normalizeActivePomodoro(this.state.activePomodoro);
     this.state.dismissedHabitTasks = normalizeDismissedHabitTasks(this.state.dismissedHabitTasks);
+    this.state.lifeRecords = normalizeLifeRecords(this.state.lifeRecords);
     this.state.tasks = dedupeTasks(this.state.tasks);
   }
 
@@ -373,7 +382,7 @@ class DailyTimeListPlugin extends Plugin {
       this.calendarLoadedDates.clear();
       this.calendarNoteCache.clear();
     }
-    if (this.currentTab === "calendar") {
+    if (this.currentTab === "calendar" || this.currentTab === "analysis") {
       this.render();
     }
   }
@@ -403,6 +412,10 @@ class DailyTimeListPlugin extends Plugin {
         includeDismissed: true,
       }));
     }
+    addIconButton(headerActions, "heart-pulse", "生活打卡", () => {
+      this.currentTab = "life";
+      this.render();
+    });
     addIconButton(headerActions, "refresh-cw", "刷新", () => this.refreshToday(false));
     addIconButton(headerActions, "settings", "设置", () => this.openSettings());
 
@@ -419,6 +432,14 @@ class DailyTimeListPlugin extends Plugin {
       this.currentTab = "calendar";
       this.render();
     }, this.currentTab === "calendar" ? "is-active" : "");
+    addIconButton(tabs, "chart-no-axes-combined", "分析", () => {
+      this.currentTab = "analysis";
+      this.render();
+    }, this.currentTab === "analysis" ? "is-active" : "");
+    addIconButton(tabs, "heart-pulse", "生活", () => {
+      this.currentTab = "life";
+      this.render();
+    }, this.currentTab === "life" ? "is-active" : "");
 
     if (this.currentTab === "tasks") {
       this.renderCreateRow(toolbar);
@@ -430,6 +451,10 @@ class DailyTimeListPlugin extends Plugin {
       this.renderSummary(wrapper);
     } else if (this.currentTab === "calendar") {
       this.renderCalendar(wrapper);
+    } else if (this.currentTab === "analysis") {
+      this.renderAnalysis(wrapper);
+    } else if (this.currentTab === "life") {
+      this.renderLife(wrapper);
     } else {
       this.renderTasks(wrapper);
     }
@@ -534,6 +559,272 @@ class DailyTimeListPlugin extends Plugin {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-calendar-section" });
     this.ensureCalendarDataForCurrentView();
     this.renderSummaryCalendar(section);
+  }
+
+  renderAnalysis(wrapper) {
+    const section = wrapper.createDiv({ cls: "time-list-section time-list-analysis-section" });
+    const monthDates = getDatesInMonth(this.analysisMonth);
+    const currentDates = this.analysisMonth === monthKey(todayKey())
+      ? monthDates.filter((date) => date <= todayKey())
+      : monthDates;
+    const previousMonth = shiftMonthKey(this.analysisMonth, -1);
+    const previousDates = getDatesInMonth(previousMonth).slice(0, currentDates.length);
+    void this.ensureCalendarDatesLoaded([...currentDates, ...previousDates]);
+
+    const toolbar = section.createDiv({ cls: "time-list-summary-card time-list-analysis-toolbar" });
+    const controls = toolbar.createDiv({ cls: "time-list-calendar-toolbar" });
+    const left = controls.createDiv({ cls: "time-list-inline-actions" });
+    addIconButton(left, "chevron-left", "上个月", () => {
+      this.analysisMonth = shiftMonthKey(this.analysisMonth, -1);
+      this.render();
+    });
+    const title = controls.createDiv({ cls: "time-list-calendar-title" });
+    appendInlineIcon(title, "chart-no-axes-combined");
+    title.createEl("strong", { text: `${formatMonthTitle(this.analysisMonth)} 分析` });
+    const right = controls.createDiv({ cls: "time-list-inline-actions" });
+    addIconButton(right, "rotate-ccw", "回到本月", () => {
+      this.analysisMonth = monthKey(todayKey());
+      this.render();
+    });
+    addIconButton(right, "chevron-right", "下个月", () => {
+      this.analysisMonth = shiftMonthKey(this.analysisMonth, 1);
+      this.render();
+    });
+
+    const currentTasks = this.getCalendarTasksForDates(currentDates);
+    const previousTasks = this.getCalendarTasksForDates(previousDates);
+    const analysis = buildMonthlyAnalysis(currentTasks, previousTasks, currentDates);
+    const metrics = section.createDiv({ cls: "time-list-metrics" });
+    this.renderMetricCard(metrics, "投入时长", formatCompactMinutes(analysis.trackedMinutes), "clock");
+    this.renderMetricCard(metrics, "完成率", formatPercent(analysis.completedCount, analysis.totalTasks), "check");
+    this.renderMetricCard(metrics, "完成任务", `${analysis.completedCount} 项`, "circle-check");
+    this.renderMetricCard(metrics, "活跃天数", `${analysis.activeDays} 天`, "calendar-days");
+    this.renderMetricCard(metrics, "活跃日均", formatCompactMinutes(analysis.averageActiveDayMinutes), "gauge");
+    this.renderMetricCard(metrics, "投入环比", formatSignedPercent(analysis.trackedMinutes, analysis.previousTrackedMinutes), "trending-up");
+
+    this.renderAnalysisTrend(section, analysis);
+    this.renderAnalysisRanking(section, analysis);
+    this.renderAnalysisRhythm(section, analysis);
+
+    const card = section.createDiv({ cls: "time-list-summary-card time-list-insights-card" });
+    const head = card.createDiv({ cls: "time-list-card-head" });
+    appendInlineIcon(head, "sparkles");
+    head.createEl("strong", { text: "自我洞察" });
+    head.createSpan({ cls: "time-list-analysis-subtitle", text: "仅展示有足够记录支撑的变化" });
+    const list = card.createDiv({ cls: "time-list-insights" });
+    analysis.insights.forEach((insight) => {
+      const item = list.createDiv({ cls: "time-list-insight" });
+      appendInlineIcon(item, insight.icon);
+      item.createSpan({ text: insight.text });
+    });
+  }
+
+  renderLife(wrapper) {
+    const section = wrapper.createDiv({ cls: "time-list-section time-list-life-section" });
+    const today = todayKey();
+    const record = this.getLifeRecord(today);
+    const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
+    const head = checkin.createDiv({ cls: "time-list-card-head" });
+    appendInlineIcon(head, "heart-pulse");
+    head.createEl("strong", { text: "今天的生活打卡" });
+    head.createSpan({ cls: "time-list-analysis-subtitle", text: today });
+
+    const sleepGrid = checkin.createDiv({ cls: "time-list-life-fields" });
+    const wakeInput = this.renderLifeTimeField(sleepGrid, "起床时间", record.wakeTime);
+    const sleepInput = this.renderLifeTimeField(sleepGrid, "昨晚入睡（24 小时制）", record.sleepTime);
+    const energyInput = this.renderLifeSelectField(sleepGrid, "今天精力", record.energy, [
+      ["", "未记录"], ["low", "低"], ["medium", "中"], ["high", "高"],
+    ]);
+    const moodInput = this.renderLifeSelectField(sleepGrid, "今天心情", record.mood, [
+      ["", "未记录"], ["low", "差"], ["medium", "普通"], ["high", "好"],
+    ]);
+    checkin.createDiv({
+      cls: "time-list-life-hint",
+      text: "例如晚上 10:33 请填写 22:33；睡眠按起床当天计算。",
+    });
+
+    const meals = checkin.createDiv({ cls: "time-list-life-meals" });
+    meals.createEl("strong", { text: "三餐记录" });
+    const mealInputs = {};
+    LIFE_MEALS.forEach(([key, label]) => {
+      const meal = record.meals[key] || {};
+      const row = meals.createDiv({ cls: "time-list-life-meal-row" });
+      row.createSpan({ text: label });
+      const source = createSelect(row, meal.source, LIFE_MEAL_SOURCES);
+      const quality = createSelect(row, meal.quality, LIFE_MEAL_QUALITIES);
+      mealInputs[key] = { source, quality };
+    });
+
+    const actions = checkin.createDiv({ cls: "time-list-modal-actions" });
+    const save = actions.createEl("button", { text: "保存生活打卡", cls: "mod-cta" });
+    save.addEventListener("click", async () => {
+      const nextRecord = normalizeLifeRecord({
+        wakeTime: wakeInput.value,
+        sleepTime: sleepInput.value,
+        energy: energyInput.value,
+        mood: moodInput.value,
+        meals: Object.fromEntries(LIFE_MEALS.map(([key]) => [key, {
+          source: mealInputs[key].source.value,
+          quality: mealInputs[key].quality.value,
+        }])),
+      });
+      const sleepMinutes = getSleepMinutes(nextRecord.sleepTime, nextRecord.wakeTime);
+      if (sleepMinutes > 0 && (sleepMinutes < 2 * 60 || sleepMinutes > 16 * 60)) {
+        notice("睡眠时长异常，请确认入睡时间使用 24 小时制，例如晚上 10:33 应填写 22:33。");
+        return;
+      }
+      this.state.lifeRecords[today] = nextRecord;
+      await this.savePluginData();
+      const synced = await this.syncLifeRecordToDailyNote(today, nextRecord);
+      notice(synced ? "生活打卡已保存到今日日记" : "生活打卡已保存到插件数据");
+      this.render();
+    });
+
+    const monthCard = section.createDiv({ cls: "time-list-summary-card time-list-life-month" });
+    const monthToolbar = monthCard.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar" });
+    const left = monthToolbar.createDiv({ cls: "time-list-inline-actions" });
+    addIconButton(left, "chevron-left", "上个月", () => {
+      this.lifeMonth = shiftMonthKey(this.lifeMonth, -1);
+      this.render();
+    });
+    const monthTitle = monthToolbar.createDiv({ cls: "time-list-calendar-title" });
+    appendInlineIcon(monthTitle, "calendar-days");
+    monthTitle.createEl("strong", { text: `${formatMonthTitle(this.lifeMonth)} 生活概览` });
+    const right = monthToolbar.createDiv({ cls: "time-list-inline-actions" });
+    addIconButton(right, "rotate-ccw", "回到本月", () => {
+      this.lifeMonth = monthKey(todayKey());
+      this.render();
+    });
+    addIconButton(right, "chevron-right", "下个月", () => {
+      this.lifeMonth = shiftMonthKey(this.lifeMonth, 1);
+      this.render();
+    });
+
+    const summary = buildLifeSummary(this.getLifeRecordsForMonth(this.lifeMonth));
+    const metrics = monthCard.createDiv({ cls: "time-list-metrics" });
+    this.renderMetricCard(metrics, "打卡天数", `${summary.recordDays} 天`, "calendar-check");
+    this.renderMetricCard(metrics, "平均睡眠", summary.averageSleepMinutes ? formatCompactMinutes(summary.averageSleepMinutes) : "--", "bed-double");
+    this.renderMetricCard(metrics, "自炊餐数", `${summary.mealCounts.home} 餐`, "cooking-pot");
+    this.renderMetricCard(metrics, "外卖餐数", `${summary.mealCounts.takeout} 餐`, "package-open");
+    this.renderMetricCard(metrics, "熬夜天数", `${summary.lateSleepDays} 天`, "moon");
+
+    const mealCard = monthCard.createDiv({ cls: "time-list-life-meal-summary" });
+    mealCard.createEl("strong", { text: "就餐方式" });
+    const totalMeals = summary.totalMeals;
+    if (totalMeals === 0) {
+      mealCard.createDiv({ cls: "time-list-empty time-list-empty--compact", text: "这个月还没有三餐记录。" });
+    } else {
+      LIFE_MEAL_SUMMARY.forEach(([key, label]) => {
+        const row = mealCard.createDiv({ cls: "time-list-life-summary-row" });
+        row.createSpan({ text: label });
+        row.createDiv({ cls: "time-list-life-summary-bar" }).createDiv({
+          cls: "time-list-life-summary-fill",
+          attr: { style: `width:${formatPercent(summary.mealCounts[key], totalMeals)}` },
+        });
+        row.createEl("strong", { text: `${summary.mealCounts[key]} 餐 · ${formatPercent(summary.mealCounts[key], totalMeals)}` });
+      });
+    }
+  }
+
+  renderLifeTimeField(parent, label, value) {
+    const field = parent.createDiv({ cls: "time-list-life-field" });
+    field.createSpan({ text: label });
+    return field.createEl("input", { attr: { type: "time", value: value || "" } });
+  }
+
+  renderLifeSelectField(parent, label, value, options) {
+    const field = parent.createDiv({ cls: "time-list-life-field" });
+    field.createSpan({ text: label });
+    return createSelect(field, value, options);
+  }
+
+  getLifeRecord(date) {
+    return normalizeLifeRecord(this.state.lifeRecords?.[date]);
+  }
+
+  getLifeRecordsForMonth(month) {
+    return getDatesInMonth(month)
+      .map((date) => ({ date, ...this.getLifeRecord(date) }))
+      .filter((record) => hasLifeRecord(record));
+  }
+
+  async syncLifeRecordToDailyNote(date, record) {
+    const file = await this.ensureDailyNoteFile(date);
+    if (!file) {
+      return false;
+    }
+    const current = await this.app.vault.cachedRead(file);
+    const block = buildLifeRecordBlock(record, date);
+    const legacyPattern = /<!--\s*time-list:life:start\s*-->[\s\S]*?<!--\s*time-list:life:end\s*-->\s*/g;
+    const calloutPattern = new RegExp(`> \\[!${escapeRegExp(LIFE_CALLOUT_TYPE)}\\] 生活打卡 · ${escapeRegExp(date)}(?:\\r?\\n>[^\\r\\n]*)*\\s*`, "g");
+    const withoutLegacy = current.replace(legacyPattern, "").replace(/\s*$/, "");
+    const next = calloutPattern.test(withoutLegacy)
+      ? withoutLegacy.replace(calloutPattern, `${block}\n`)
+      : `${withoutLegacy}\n\n${block}\n`;
+    if (next !== current) {
+      await this.app.vault.modify(file, next);
+    }
+    return true;
+  }
+
+  renderAnalysisTrend(parent, analysis) {
+    const card = parent.createDiv({ cls: "time-list-summary-card time-list-analysis-card" });
+    const head = card.createDiv({ cls: "time-list-card-head" });
+    appendInlineIcon(head, "chart-column");
+    head.createEl("strong", { text: "每日投入趋势" });
+    const stats = card.createDiv({ cls: "time-list-analysis-subtitle" });
+    stats.setText(analysis.peakDay ? `峰值：${analysis.peakDay.date.slice(8)} 日，${formatCompactMinutes(analysis.peakDay.minutes)}` : "本月暂无投入记录");
+    const trend = card.createDiv({ cls: "time-list-analysis-trend" });
+    analysis.daily.forEach((day) => {
+      const item = trend.createDiv({
+        cls: `time-list-analysis-day${day.minutes > 0 ? " is-active" : ""}`,
+        attr: { title: `${day.date}：${formatCompactMinutes(day.minutes)}，完成 ${day.completedCount}/${day.totalTasks} 项` },
+      });
+      item.createDiv({
+        cls: "time-list-analysis-day-bar",
+        attr: { style: day.minutes > 0 && analysis.maxDailyMinutes > 0 ? `height:${Math.max(8, Math.round((day.minutes / analysis.maxDailyMinutes) * 100))}%` : "" },
+      });
+      item.createSpan({ text: String(Number(day.date.slice(8))) });
+    });
+  }
+
+  renderAnalysisRanking(parent, analysis) {
+    const card = parent.createDiv({ cls: "time-list-summary-card time-list-analysis-card" });
+    const head = card.createDiv({ cls: "time-list-card-head" });
+    appendInlineIcon(head, "list-ordered");
+    head.createEl("strong", { text: "任务投入排行" });
+    const list = card.createDiv({ cls: "time-list-analysis-ranking" });
+    if (analysis.taskRanking.length === 0) {
+      list.createDiv({ cls: "time-list-empty time-list-empty--compact", text: "还没有可排序的投入记录。" });
+      return;
+    }
+    analysis.taskRanking.forEach((task, index) => {
+      const row = list.createDiv({ cls: "time-list-analysis-ranking-row" });
+      row.createSpan({ cls: "time-list-analysis-rank", text: String(index + 1) });
+      const label = row.createDiv({ cls: "time-list-analysis-ranking-label" });
+      label.createEl("strong", { text: task.title });
+      label.createSpan({ text: `完成 ${task.completedCount}/${task.count} 项 · ${formatPercent(task.minutes, analysis.trackedMinutes)}` });
+      row.createEl("strong", { text: formatCompactMinutes(task.minutes) });
+    });
+  }
+
+  renderAnalysisRhythm(parent, analysis) {
+    const card = parent.createDiv({ cls: "time-list-summary-card time-list-analysis-card" });
+    const head = card.createDiv({ cls: "time-list-card-head" });
+    appendInlineIcon(head, "clock-3");
+    head.createEl("strong", { text: "完成节奏" });
+    const list = card.createDiv({ cls: "time-list-analysis-rhythm" });
+    const maxCount = Math.max(0, ...analysis.rhythmGroups.map((item) => item.count));
+    analysis.rhythmGroups.forEach((item) => {
+      const row = list.createDiv({ cls: "time-list-analysis-rhythm-row" });
+      row.createSpan({ text: item.label });
+      const track = row.createDiv({ cls: "time-list-analysis-rhythm-track" });
+      track.createDiv({
+        cls: "time-list-analysis-rhythm-fill",
+        attr: { style: item.count > 0 && maxCount > 0 ? `width:${Math.max(8, Math.round((item.count / maxCount) * 100))}%` : "" },
+      });
+      row.createEl("strong", { text: `${item.count} 项` });
+    });
   }
 
   renderMetricCard(parent, label, value, iconName) {
@@ -808,7 +1099,7 @@ class DailyTimeListPlugin extends Plugin {
       }
     }
 
-    if (changed && this.currentTab === "calendar") {
+    if (changed && (this.currentTab === "calendar" || this.currentTab === "analysis")) {
       this.render();
     }
     return changed;
@@ -2322,6 +2613,16 @@ function formatPercent(minutes, total) {
   return `${Math.round((minutes / total) * 100)}%`;
 }
 
+function formatSignedPercent(value, baseline) {
+  const current = Number(value) || 0;
+  const previous = Number(baseline) || 0;
+  if (previous <= 0) {
+    return current > 0 ? "新增" : "0%";
+  }
+  const change = Math.round(((current - previous) / previous) * 100);
+  return `${change > 0 ? "+" : ""}${change}%`;
+}
+
 function clampFocusDateToMonth(dateKey, month) {
   if (String(dateKey || "").slice(0, 7) === String(month || "")) {
     return dateKey;
@@ -2412,6 +2713,467 @@ function getMonthGridDates(value) {
     current.setDate(start.getDate() + index);
     return toDateKey(current);
   });
+}
+
+function getDatesInMonth(value) {
+  const [year, month] = String(value || monthKey(todayKey())).split("-").map((item) => Number(item));
+  const totalDays = new Date(year, month || 1, 0).getDate();
+  return Array.from({ length: totalDays }, (_, index) => `${year}-${pad2(month)}-${pad2(index + 1)}`);
+}
+
+function buildMonthlyAnalysis(currentTasks, previousTasks, currentDates) {
+  const current = normalizeTaskList(currentTasks);
+  const previous = normalizeTaskList(previousTasks);
+  const completed = current.filter((task) => task.status === "completed");
+  const trackedMinutes = current.reduce((sum, task) => sum + getVisibleTaskMinutes(task), 0);
+  const previousTrackedMinutes = previous.reduce((sum, task) => sum + getVisibleTaskMinutes(task), 0);
+  const activeDays = new Set(current.filter((task) => getVisibleTaskMinutes(task) > 0).map((task) => task.date)).size;
+  const dailySummary = summarizeTasksByDate(current);
+  const daily = currentDates.map((date) => {
+    const summary = dailySummary.get(date) || buildEmptyDateSummary();
+    return {
+      date,
+      minutes: summary.trackedMinutes,
+      completedCount: summary.completedCount,
+      totalTasks: summary.totalTasks,
+    };
+  });
+  const maxDailyMinutes = Math.max(0, ...daily.map((day) => day.minutes));
+  const peakDay = daily.slice().sort((a, b) => b.minutes - a.minutes)[0];
+  const taskRanking = buildTaskRanking(current);
+  const rhythmGroups = buildCompletionRhythmStats(completed);
+  const insights = buildSelfInsights(current, previous, currentDates, trackedMinutes);
+
+  return {
+    trackedMinutes,
+    previousTrackedMinutes,
+    totalTasks: current.length,
+    completedCount: completed.length,
+    activeDays,
+    averageActiveDayMinutes: activeDays ? Math.round(trackedMinutes / activeDays) : 0,
+    daily,
+    maxDailyMinutes,
+    peakDay: peakDay && peakDay.minutes > 0 ? peakDay : null,
+    taskRanking,
+    rhythmGroups,
+    insights,
+  };
+}
+
+function buildSelfInsights(currentTasks, previousTasks, currentDates, totalMinutes) {
+  const currentProfiles = buildTaskProfiles(currentTasks);
+  const previousProfiles = buildTaskProfiles(previousTasks);
+  const titles = new Set([...currentProfiles.keys(), ...previousProfiles.keys()]);
+  const periodDays = currentDates.length;
+  const minimumSignalDays = periodDays >= 21 ? 4 : periodDays >= 10 ? 3 : 2;
+  const candidates = [];
+
+  titles.forEach((title) => {
+    const current = currentProfiles.get(title) || createEmptyTaskProfile(title);
+    const previous = previousProfiles.get(title) || createEmptyTaskProfile(title);
+    const currentActiveDays = current.activeDates.size;
+    const previousActiveDays = previous.activeDates.size;
+    const currentCompletionRate = current.count ? current.completedCount / current.count : 0;
+    const currentStreak = getLongestDateStreak(current.completedDates);
+
+    if (periodDays >= 10 && currentActiveDays >= minimumSignalDays && previousActiveDays >= 2 && currentActiveDays >= previousActiveDays + 2 && current.minutes >= 60 && current.minutes > previous.minutes * 1.2) {
+      const minutesChange = formatSignedPercent(current.minutes, previous.minutes);
+      candidates.push({
+        score: 80 + currentActiveDays - previousActiveDays,
+        title,
+        icon: "sprout",
+        text: `「${title}」本期记录 ${currentActiveDays} 天，投入 ${formatCompactMinutes(current.minutes)}（较上期 ${minutesChange}），记录频率也增加了 ${currentActiveDays - previousActiveDays} 天。从行为上看，它正在成为更稳定的关注点。`,
+      });
+    }
+
+    if (periodDays >= 10 && previousActiveDays >= 3 && currentActiveDays <= Math.floor(previousActiveDays * 0.55)) {
+      const latest = current.lastDate ? `，最近一次记录是 ${current.lastDate.slice(5)}` : "，本期没有记录";
+      candidates.push({
+        score: 75 + previousActiveDays - currentActiveDays,
+        title,
+        icon: "trending-down",
+        text: `「${title}」上期记录 ${previousActiveDays} 天，本期只有 ${currentActiveDays} 天${latest}。这项活动的节奏明显放慢了。`,
+      });
+    }
+
+    if (periodDays >= 10 && currentActiveDays >= minimumSignalDays && currentCompletionRate >= 0.75 && currentStreak >= 2) {
+      candidates.push({
+        score: 65 + currentStreak + currentActiveDays / 10,
+        title,
+        icon: "shield-check",
+        text: `「${title}」完成 ${current.completedCount}/${current.count} 项，记录 ${currentActiveDays} 天，最长连续 ${currentStreak} 天。它是本期保持最稳定的习惯之一。`,
+      });
+    }
+
+    if (current.count >= 4 && current.minutes >= Math.max(60, totalMinutes * 0.15) && currentCompletionRate < 0.45) {
+      candidates.push({
+        score: 55 + current.minutes / 60,
+        title,
+        icon: "triangle-alert",
+        text: `「${title}」占本期投入 ${formatPercent(current.minutes, totalMinutes)}，但只完成 ${current.completedCount}/${current.count} 项。投入已经不少，任务闭环相对偏弱。`,
+      });
+    }
+  });
+
+  const selectedTitles = new Set();
+  const selected = candidates
+    .sort((a, b) => b.score - a.score)
+    .filter((item) => {
+      if (selectedTitles.has(item.title)) {
+        return false;
+      }
+      selectedTitles.add(item.title);
+      return true;
+    });
+
+  if (selected.length > 0) {
+    return selected;
+  }
+  return [{
+    icon: "sparkles",
+    text: "本期的任务记录还不足以判断明显的行为变化。继续按任务记录完成状态和时长，系统会在形成趋势后再给出结论。",
+  }];
+}
+
+function buildTaskProfiles(tasks) {
+  const profiles = new Map();
+  normalizeTaskList(tasks).forEach((task) => {
+    const title = getAnalysisTaskTitle(task);
+    const profile = profiles.get(title) || createEmptyTaskProfile(title);
+    const minutes = getVisibleTaskMinutes(task);
+    profile.count += 1;
+    profile.minutes += minutes;
+    if (task.status === "completed") {
+      profile.completedCount += 1;
+      profile.completedDates.add(task.date);
+    }
+    if (minutes > 0 || task.status === "completed") {
+      profile.activeDates.add(task.date);
+      if (!profile.lastDate || task.date > profile.lastDate) {
+        profile.lastDate = task.date;
+      }
+    }
+    profiles.set(title, profile);
+  });
+  return profiles;
+}
+
+function createEmptyTaskProfile(title) {
+  return {
+    title,
+    count: 0,
+    completedCount: 0,
+    minutes: 0,
+    activeDates: new Set(),
+    completedDates: new Set(),
+    lastDate: "",
+  };
+}
+
+function getLongestDateStreak(dates) {
+  const sorted = Array.from(dates || []).sort();
+  let longest = 0;
+  let current = 0;
+  let previous = "";
+  sorted.forEach((date) => {
+    current = previous && shiftDateKey(previous, 1) === date ? current + 1 : 1;
+    longest = Math.max(longest, current);
+    previous = date;
+  });
+  return longest;
+}
+
+function buildTaskRanking(tasks) {
+  const stats = new Map();
+  normalizeTaskList(tasks).forEach((task) => {
+    const title = getAnalysisTaskTitle(task);
+    const current = stats.get(title) || { title, minutes: 0, count: 0, completedCount: 0 };
+    current.minutes += getVisibleTaskMinutes(task);
+    current.count += 1;
+    if (task.status === "completed") {
+      current.completedCount += 1;
+    }
+    stats.set(title, current);
+  });
+  return Array.from(stats.values())
+    .filter((task) => task.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes || b.completedCount - a.completedCount)
+    .slice(0, 6);
+}
+
+function summarizeTaskMinutesByTitle(tasks) {
+  const result = new Map();
+  normalizeTaskList(tasks).forEach((task) => {
+    const minutes = getVisibleTaskMinutes(task);
+    if (minutes > 0) {
+      const title = getAnalysisTaskTitle(task);
+      result.set(title, (result.get(title) || 0) + minutes);
+    }
+  });
+  return result;
+}
+
+function normalizeLifeRecords(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  const result = {};
+  Object.entries(value).forEach(([date, record]) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      result[date] = normalizeLifeRecord(record);
+    }
+  });
+  return result;
+}
+
+function normalizeLifeRecord(record = {}) {
+  const meals = record?.meals && typeof record.meals === "object" ? record.meals : {};
+  const sources = new Set(LIFE_MEAL_SOURCES.map(([value]) => value));
+  const qualities = new Set(LIFE_MEAL_QUALITIES.map(([value]) => value));
+  return {
+    wakeTime: normalizeLifeTime(record?.wakeTime),
+    sleepTime: normalizeLifeTime(record?.sleepTime),
+    energy: ["low", "medium", "high"].includes(record?.energy) ? record.energy : "",
+    mood: ["low", "medium", "high"].includes(record?.mood) ? record.mood : "",
+    meals: Object.fromEntries(LIFE_MEALS.map(([key]) => {
+      const meal = meals[key] || {};
+      return [key, {
+        source: sources.has(meal.source) ? meal.source : "",
+        quality: qualities.has(meal.quality) ? meal.quality : "",
+      }];
+    })),
+  };
+}
+
+function normalizeLifeTime(value) {
+  const text = String(value || "").trim();
+  return /^\d{2}:\d{2}$/.test(text) ? text : "";
+}
+
+function hasLifeRecord(record) {
+  const normalized = normalizeLifeRecord(record);
+  return Boolean(normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.mood || LIFE_MEALS.some(([key]) => {
+    const meal = normalized.meals[key];
+    return meal.source || meal.quality;
+  }));
+}
+
+function buildLifeRecordBlock(record, date) {
+  const normalized = normalizeLifeRecord(record);
+  const lines = [
+    `> [!${LIFE_CALLOUT_TYPE}] 生活打卡 · ${date}`,
+  ];
+  const details = [];
+  if (normalized.wakeTime) {
+    details.push(`起床：${normalized.wakeTime}`);
+  }
+  if (normalized.sleepTime) {
+    details.push(`昨晚入睡：${normalized.sleepTime}`);
+    details.push(`作息：${isLateSleepTime(normalized.sleepTime) ? "熬夜" : "早睡"}`);
+  }
+  const sleepMinutes = getSleepMinutes(normalized.sleepTime, normalized.wakeTime);
+  if (sleepMinutes > 0) {
+    details.push(`睡眠：${formatCompactMinutes(sleepMinutes)}`);
+  }
+  if (normalized.energy) {
+    details.push(`精力：${lifeLevelText(normalized.energy)}`);
+  }
+  if (normalized.mood) {
+    details.push(`心情：${lifeLevelText(normalized.mood)}`);
+  }
+  if (details.length > 0) {
+    lines.push(`> ${details.join(" · ")}`);
+  }
+  LIFE_MEALS.forEach(([key, label]) => {
+    const meal = normalized.meals[key];
+    if (meal.source || meal.quality) {
+      lines.push(`> ${label}：${lifeMealSourceText(meal.source)}${meal.quality ? `（${lifeMealQualityText(meal.quality)}）` : ""}`);
+    }
+  });
+  return lines.join("\n");
+}
+
+function parseLifeRecordBlock(markdown, expectedDate = "") {
+  const datePattern = expectedDate ? escapeRegExp(expectedDate) : "(\\d{4}-\\d{2}-\\d{2})";
+  const match = new RegExp(`> \\[!${escapeRegExp(LIFE_CALLOUT_TYPE)}\\] 生活打卡 · ${datePattern}((?:\\r?\\n>[^\\r\\n]*)*)`).exec(String(markdown || ""));
+  if (!match) {
+    return null;
+  }
+  const content = match[1] || "";
+  const valueOf = (label) => new RegExp(`${label}：([^·\\r\\n]+)`).exec(content)?.[1]?.trim() || "";
+  const meals = {};
+  LIFE_MEALS.forEach(([key, label]) => {
+    const value = valueOf(label);
+    meals[key] = {
+      source: { "自己做饭": "home", "点外卖": "takeout", "外出吃": "out", "未吃": "skip" }[value.replace(/（.*$/, "")] || "",
+      quality: value.includes("均衡") ? "balanced" : value.includes("偏油/重口") ? "heavy" : value.includes("随便应付") ? "quick" : "",
+    };
+  });
+  return normalizeLifeRecord({
+    wakeTime: valueOf("起床"),
+    sleepTime: valueOf("昨晚入睡"),
+    energy: { 低: "low", 中: "medium", 高: "high" }[valueOf("精力")] || "",
+    mood: { 差: "low", 普通: "medium", 好: "high" }[valueOf("心情")] || "",
+    meals,
+  });
+}
+
+function buildLifeSummary(records) {
+  const mealCounts = { home: 0, takeout: 0, out: 0, skip: 0 };
+  const sleepMinutes = [];
+  let lateSleepDays = 0;
+  normalizeLifeRecordList(records).forEach((record) => {
+    const minutes = getSleepMinutes(record.sleepTime, record.wakeTime);
+    if (minutes > 0) {
+      sleepMinutes.push(minutes);
+    }
+    if (isLateSleepTime(record.sleepTime)) {
+      lateSleepDays += 1;
+    }
+    LIFE_MEALS.forEach(([key]) => {
+      const source = record.meals[key]?.source;
+      if (source && mealCounts[source] !== undefined) {
+        mealCounts[source] += 1;
+      }
+    });
+  });
+  const totalMeals = mealCounts.home + mealCounts.takeout + mealCounts.out;
+  return {
+    recordDays: normalizeLifeRecordList(records).length,
+    averageSleepMinutes: sleepMinutes.length ? Math.round(sleepMinutes.reduce((sum, value) => sum + value, 0) / sleepMinutes.length) : 0,
+    lateSleepDays,
+    mealCounts,
+    totalMeals,
+  };
+}
+
+function normalizeLifeRecordList(records) {
+  return (Array.isArray(records) ? records : []).map((record) => normalizeLifeRecord(record)).filter(hasLifeRecord);
+}
+
+function getSleepMinutes(sleepTime, wakeTime) {
+  const sleep = timeToMinutes(sleepTime);
+  const wake = timeToMinutes(wakeTime);
+  if (sleep < 0 || wake < 0) {
+    return 0;
+  }
+  const minutes = (wake - sleep + 24 * 60) % (24 * 60);
+  return minutes > 0 ? minutes : 0;
+}
+
+function isLateSleepTime(sleepTime) {
+  const minutes = timeToMinutes(sleepTime);
+  if (minutes < 0) {
+    return false;
+  }
+  return minutes >= (21 * 60 + 55) || minutes < 12 * 60;
+}
+
+function timeToMinutes(value) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value || ""));
+  if (!match) {
+    return -1;
+  }
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : -1;
+}
+
+function lifeLevelText(value) {
+  return ({ low: "低", medium: "中", high: "高" })[value] || "";
+}
+
+function lifeMealSourceText(value) {
+  return ({ home: "自己做饭", takeout: "点外卖", out: "外出吃", skip: "未吃" })[value] || "未记录";
+}
+
+function lifeMealQualityText(value) {
+  return ({ balanced: "均衡", heavy: "偏油/重口", quick: "随便应付" })[value] || "";
+}
+
+function createSelect(parent, value, options) {
+  const select = parent.createEl("select");
+  options.forEach(([optionValue, label]) => {
+    select.createEl("option", { attr: { value: optionValue }, text: label });
+  });
+  select.value = String(value || "");
+  return select;
+}
+
+function findCompletionRhythm(tasks) {
+  const groups = buildCompletionRhythmStats(tasks);
+  const total = groups.reduce((sum, item) => sum + item.count, 0);
+  const top = groups.slice().sort((a, b) => b.count - a.count)[0];
+  return top && top.count > 0 ? { ...top, total } : null;
+}
+
+function buildCompletionRhythmStats(tasks) {
+  const groups = [
+    { label: "上午", start: 5, end: 12, count: 0 },
+    { label: "下午", start: 12, end: 18, count: 0 },
+    { label: "晚上", start: 18, end: 24, count: 0 },
+    { label: "深夜", start: 0, end: 5, count: 0 },
+  ];
+  normalizeTaskList(tasks).forEach((task) => {
+    const timestamp = getTaskCompletionTimestamp(task);
+    if (!timestamp) {
+      return;
+    }
+    const hour = new Date(timestamp).getHours();
+    const group = groups.find((item) => hour >= item.start && hour < item.end);
+    if (group) {
+      group.count += 1;
+    }
+  });
+  return groups;
+}
+
+function getTaskCompletionTimestamp(task) {
+  const direct = normalizeTimestamp(task?.completedAt);
+  if (direct) {
+    return direct;
+  }
+  const recorded = [
+    ...normalizePomodoros(task?.pomodoros).map((item) => normalizeTimestamp(item.endedAt)),
+    ...normalizeManualEntries(task?.manualEntries).map((item) => normalizeTimestamp(item.recordedAt)),
+  ];
+  return Math.max(0, ...recorded);
+}
+
+function findLongestCompletionStreak(tasks, currentDates) {
+  const allowedDates = new Set(currentDates || []);
+  const datesByTitle = new Map();
+  normalizeTaskList(tasks).forEach((task) => {
+    if (task.status !== "completed" || !allowedDates.has(task.date)) {
+      return;
+    }
+    const title = getAnalysisTaskTitle(task);
+    const dates = datesByTitle.get(title) || new Set();
+    dates.add(task.date);
+    datesByTitle.set(title, dates);
+  });
+
+  let best = null;
+  datesByTitle.forEach((dates, title) => {
+    const sorted = Array.from(dates).sort();
+    let run = 0;
+    let previous = "";
+    sorted.forEach((date) => {
+      run = previous && shiftDateKey(previous, 1) === date ? run + 1 : 1;
+      if (!best || run > best.days) {
+        best = { title, days: run };
+      }
+      previous = date;
+    });
+  });
+  return best && best.days >= 2 ? best : null;
+}
+
+function getAnalysisTaskTitle(task) {
+  const title = String(task?.title || "").trim();
+  const date = String(task?.date || "").trim();
+  const suffix = ` ${date}`;
+  return date && title.endsWith(suffix) ? title.slice(0, -suffix.length).trim() : title;
 }
 
 function buildEmptyDateSummary() {
@@ -2547,6 +3309,10 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+function escapeRegExp(value) {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function clampMinutes(value) {
