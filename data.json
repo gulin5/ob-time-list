@@ -8,6 +8,29 @@
     "version": 1,
     "tasks": [
       {
+        "id": "mtkxglnh-w58dho",
+        "uid": "mtkxglnh-8glozh",
+        "title": "插件新增功能",
+        "date": "2026-09-03",
+        "status": "completed",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-03T02:50:23.261Z",
+        "completedAt": "2026-09-03T02:50:47.917Z",
+        "abandonedAt": "",
+        "actualMinutes": 75,
+        "summary": "",
+        "pomodoros": [],
+        "manualEntries": [
+          {
+            "id": "mtkxh0p1-quhr2y",
+            "minutes": 75,
+            "recordedAt": "2026-09-03T02:50:42.757Z",
+            "note": ""
+          }
+        ]
+      },
+      {
         "id": "mtkx7c1i-4btl0v",
         "uid": "mtkx7c1i-umkvtx",
         "title": "踝泵",
