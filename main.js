@@ -74,7 +74,7 @@ class TimeListSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("日记文件夹")
-      .setDesc("插件会在这个文件夹中寻找已存在的今日日记文件。")
+      .setDesc("填写日记的顶层文件夹（例如 daily note）。插件会在其所有子文件夹中查找日记，并按 年/月/日期.md 自动创建当天日记。")
       .addText((text) => {
         text
           .setPlaceholder("例如 Daily")
@@ -1501,11 +1501,9 @@ class DailyTimeListPlugin extends Plugin {
       return null;
     }
 
-    await this.ensureFolderExists(folder);
-
-    const safePath = folder === "/"
-      ? `${date}.md`
-      : normalizePath(`${folder}/${date}.md`);
+    const safePath = buildDailyNotePath(folder, date);
+    const targetFolder = safePath.split("/").slice(0, -1).join("/");
+    await this.ensureFolderExists(targetFolder);
 
     const duplicate = this.findDailyNoteFile(date);
     if (duplicate) {
@@ -2249,6 +2247,15 @@ function inferDateKeyFromFile(file) {
 
 function buildDailyNoteInitialContent(date) {
   return `# ${date}\n`;
+}
+
+function buildDailyNotePath(folder, date) {
+  const normalizedFolder = normalizeFolderInput(folder);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ""));
+  const relativePath = match
+    ? `${match[1]}/${match[2]}/${date}.md`
+    : `${date}.md`;
+  return normalizedFolder === "/" ? relativePath : normalizePath(`${normalizedFolder}/${relativePath}`);
 }
 
 function todayKey() {
