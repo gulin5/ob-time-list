@@ -22,9 +22,10 @@ const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
 const LIFE_CALLOUT_TYPE = "time-list-life";
 const LIFE_MEALS = [["breakfast", "早餐"], ["lunch", "午餐"], ["dinner", "晚餐"]];
-const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
+const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
 const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
-const LIFE_MEAL_SUMMARY = [["home", "自己做饭"], ["takeout", "点外卖"], ["out", "外出吃"]];
+const LIFE_MEAL_SUMMARY = [["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"]];
+const LIFE_LEVEL_SUMMARY = [["high", "高"], ["medium", "中"], ["low", "低"]];
 
 const DEFAULT_STATE = {
   version: 1,
@@ -249,6 +250,7 @@ class FinishTaskModal extends Modal {
 class DailyTimeListPlugin extends Plugin {
   async onload() {
     await this.loadPluginData();
+    await this.syncLifeRecordsFromDailyNotes();
 
     this.currentTab = "tasks";
     this.summaryMonth = monthKey(todayKey());
@@ -319,10 +321,15 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   async savePluginData() {
-    await this.saveData({
-      settings: this.settings,
-      state: this.state,
-    });
+    // Note updates can trigger another sync while a save is in flight; serialize writes to data.json.
+    const previousSave = this.pluginDataSaveQueue || Promise.resolve();
+    this.pluginDataSaveQueue = previousSave
+      .catch(() => undefined)
+      .then(() => this.saveData({
+        settings: this.settings,
+        state: this.state,
+      }));
+    await this.pluginDataSaveQueue;
   }
 
   attachView(view) {
@@ -382,9 +389,45 @@ class DailyTimeListPlugin extends Plugin {
       this.calendarLoadedDates.clear();
       this.calendarNoteCache.clear();
     }
+    void this.syncLifeRecordFromDailyNoteFile(file).then((changed) => {
+      if (changed && this.currentTab === "life") {
+        this.render();
+      }
+    });
     if (this.currentTab === "calendar" || this.currentTab === "analysis") {
       this.render();
     }
+  }
+
+  async syncLifeRecordsFromDailyNotes() {
+    let changed = false;
+    const files = this.listDailyFolderMarkdownFiles();
+    for (const file of files) {
+      changed = await this.syncLifeRecordFromDailyNoteFile(file, false) || changed;
+    }
+    if (changed) {
+      await this.savePluginData();
+    }
+  }
+
+  async syncLifeRecordFromDailyNoteFile(file, save = true) {
+    const date = inferDateKeyFromFile(file);
+    if (!date) {
+      return false;
+    }
+    const record = parseLifeRecordBlock(await this.app.vault.cachedRead(file), date);
+    if (!record) {
+      return false;
+    }
+    const previous = normalizeLifeRecord(this.state.lifeRecords?.[date]);
+    if (JSON.stringify(previous) === JSON.stringify(record)) {
+      return false;
+    }
+    this.state.lifeRecords[date] = record;
+    if (save) {
+      await this.savePluginData();
+    }
+    return true;
   }
 
   render() {
@@ -640,7 +683,7 @@ class DailyTimeListPlugin extends Plugin {
     ]);
     checkin.createDiv({
       cls: "time-list-life-hint",
-      text: "例如晚上 10:33 请填写 22:33；睡眠按起床当天计算。",
+      text: "例如晚上 10:33 请填写 22:33；生活打卡按今天保存，月度睡眠统计会归到实际入睡那一晚。",
     });
 
     const meals = checkin.createDiv({ cls: "time-list-life-meals" });
@@ -700,30 +743,83 @@ class DailyTimeListPlugin extends Plugin {
       this.render();
     });
 
-    const summary = buildLifeSummary(this.getLifeRecordsForMonth(this.lifeMonth));
-    const metrics = monthCard.createDiv({ cls: "time-list-metrics" });
+    const summary = buildLifeSummary(this.getLifeRecordsForMonth(this.lifeMonth, true), this.lifeMonth);
+    const metrics = monthCard.createDiv({ cls: "time-list-metrics time-list-metrics--life" });
     this.renderMetricCard(metrics, "打卡天数", `${summary.recordDays} 天`, "calendar-check");
     this.renderMetricCard(metrics, "平均睡眠", summary.averageSleepMinutes ? formatCompactMinutes(summary.averageSleepMinutes) : "--", "bed-double");
-    this.renderMetricCard(metrics, "自炊餐数", `${summary.mealCounts.home} 餐`, "cooking-pot");
-    this.renderMetricCard(metrics, "外卖餐数", `${summary.mealCounts.takeout} 餐`, "package-open");
     this.renderMetricCard(metrics, "熬夜天数", `${summary.lateSleepDays} 天`, "moon");
+    this.renderMetricCard(metrics, "早起天数", `${summary.earlyWakeDays} 天`, "sunrise");
+    this.renderMetricCard(metrics, "睡眠不足", `${summary.shortSleepDays} 天`, "triangle-alert");
+    this.renderMetricCard(metrics, "三餐记全", `${summary.fullMealRecordDays} 天`, "utensils-crossed");
 
-    const mealCard = monthCard.createDiv({ cls: "time-list-life-meal-summary" });
-    mealCard.createEl("strong", { text: "就餐方式" });
-    const totalMeals = summary.totalMeals;
-    if (totalMeals === 0) {
-      mealCard.createDiv({ cls: "time-list-empty time-list-empty--compact", text: "这个月还没有三餐记录。" });
-    } else {
-      LIFE_MEAL_SUMMARY.forEach(([key, label]) => {
-        const row = mealCard.createDiv({ cls: "time-list-life-summary-row" });
-        row.createSpan({ text: label });
-        row.createDiv({ cls: "time-list-life-summary-bar" }).createDiv({
-          cls: "time-list-life-summary-fill",
-          attr: { style: `width:${formatPercent(summary.mealCounts[key], totalMeals)}` },
-        });
-        row.createEl("strong", { text: `${summary.mealCounts[key]} 餐 · ${formatPercent(summary.mealCounts[key], totalMeals)}` });
-      });
-    }
+    const breakdown = monthCard.createDiv({ cls: "time-list-life-summary-grid" });
+    this.renderLifeBreakdownCard(
+      breakdown,
+      "状态分布",
+      "activity",
+      [
+        ...LIFE_LEVEL_SUMMARY.map(([key, label]) => ({
+          label: `精力${label}`,
+          count: summary.energyCounts[key],
+          total: summary.energyDays,
+          unit: "天",
+        })),
+        ...[["high", "好"], ["medium", "普通"], ["low", "差"]].map(([key, label]) => ({
+          label: `心情${label}`,
+          count: summary.moodCounts[key],
+          total: summary.moodDays,
+          unit: "天",
+        })),
+      ],
+      "还没有精力或心情记录。",
+      summary.energyDays || summary.moodDays ? `平均精力 ${formatLifeScore(summary.averageEnergyScore)} · 平均心情 ${formatLifeScore(summary.averageMoodScore)}` : "",
+    );
+    this.renderLifeBreakdownCard(
+      breakdown,
+      "就餐方式",
+      "utensils-crossed",
+      [
+        ...LIFE_MEAL_SUMMARY.map(([key, label]) => ({
+          label,
+          count: summary.mealCounts[key],
+          total: summary.trackedMeals,
+          unit: "餐",
+        })),
+        {
+          label: "未吃",
+          count: summary.mealCounts.skip,
+          total: summary.trackedMeals,
+          unit: "餐",
+        },
+      ],
+      "这个月还没有三餐记录。",
+      summary.trackedMeals ? `共记录 ${summary.trackedMeals} 餐` : "",
+    );
+    this.renderLifeBreakdownCard(
+      breakdown,
+      "饮食感受",
+      "chef-hat",
+      [
+        { label: "均衡", count: summary.mealQualityCounts.balanced, total: summary.trackedMealQualities, unit: "餐" },
+        { label: "重口", count: summary.mealQualityCounts.heavy, total: summary.trackedMealQualities, unit: "餐" },
+        { label: "应付", count: summary.mealQualityCounts.quick, total: summary.trackedMealQualities, unit: "餐" },
+      ],
+      "这个月还没有饮食感受记录。",
+      summary.trackedMealQualities ? `共记录 ${summary.trackedMealQualities} 次感受` : "",
+    );
+    this.renderLifeBreakdownCard(
+      breakdown,
+      "餐次记录",
+      "list-checks",
+      LIFE_MEALS.map(([key, label]) => ({
+        label,
+        count: summary.mealSlotCounts[key],
+        total: summary.recordDays,
+        unit: "天",
+      })),
+      "这个月还没有生活打卡。",
+      summary.recordDays ? `按 ${summary.recordDays} 个打卡日统计` : "",
+    );
   }
 
   renderLifeTimeField(parent, label, value) {
@@ -742,9 +838,13 @@ class DailyTimeListPlugin extends Plugin {
     return normalizeLifeRecord(this.state.lifeRecords?.[date]);
   }
 
-  getLifeRecordsForMonth(month) {
-    return getDatesInMonth(month)
-      .map((date) => ({ date, ...this.getLifeRecord(date) }))
+  getLifeRecordsForMonth(month, includeBoundaryDay = false) {
+    const dates = getDatesInMonth(month);
+    if (includeBoundaryDay && dates.length > 0) {
+      dates.push(shiftDateKey(dates[dates.length - 1], 1));
+    }
+    return dates
+      .map((date) => ({ ...this.getLifeRecord(date), date }))
       .filter((record) => hasLifeRecord(record));
   }
 
@@ -833,6 +933,36 @@ class DailyTimeListPlugin extends Plugin {
     appendInlineIcon(head, iconName);
     head.createSpan({ text: label });
     card.createEl("strong", { text: value });
+  }
+
+  renderLifeBreakdownCard(parent, title, iconName, rows, emptyText, subtitle = "") {
+    const card = parent.createDiv({ cls: "time-list-summary-card time-list-life-breakdown-card" });
+    const head = card.createDiv({ cls: "time-list-card-head" });
+    appendInlineIcon(head, iconName);
+    head.createEl("strong", { text: title });
+    if (subtitle) {
+      card.createDiv({ cls: "time-list-analysis-subtitle", text: subtitle });
+    }
+    const visibleRows = (Array.isArray(rows) ? rows : []).filter((row) => (Number(row?.count) || 0) > 0 || (Number(row?.total) || 0) > 0);
+    if (visibleRows.length === 0) {
+      card.createDiv({ cls: "time-list-empty time-list-empty--compact", text: emptyText });
+      return;
+    }
+    const list = card.createDiv({ cls: "time-list-life-meal-summary" });
+    visibleRows.forEach((row) => {
+      const count = Number(row.count) || 0;
+      const total = Number(row.total) || 0;
+      const percent = total > 0 ? Math.round((count / total) * 100) : 0;
+      const item = list.createDiv({ cls: "time-list-life-summary-row" });
+      item.createSpan({ text: row.label });
+      item.createDiv({ cls: "time-list-life-summary-bar" }).createDiv({
+        cls: "time-list-life-summary-fill",
+        attr: { style: percent > 0 ? `width:${Math.max(8, percent)}%` : "" },
+      });
+      item.createEl("strong", {
+        text: total > 0 ? `${count} ${row.unit || ""} · ${percent}%` : `${count} ${row.unit || ""}`.trim(),
+      });
+    });
   }
 
   renderSummaryChart(parent, completed, totalCompleted) {
@@ -2931,6 +3061,7 @@ function normalizeLifeRecord(record = {}) {
   const sources = new Set(LIFE_MEAL_SOURCES.map(([value]) => value));
   const qualities = new Set(LIFE_MEAL_QUALITIES.map(([value]) => value));
   return {
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(record?.date || "").trim()) ? String(record.date).trim() : "",
     wakeTime: normalizeLifeTime(record?.wakeTime),
     sleepTime: normalizeLifeTime(record?.sleepTime),
     energy: ["low", "medium", "high"].includes(record?.energy) ? record.energy : "",
@@ -3005,7 +3136,7 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
   LIFE_MEALS.forEach(([key, label]) => {
     const value = valueOf(label);
     meals[key] = {
-      source: { "自己做饭": "home", "点外卖": "takeout", "外出吃": "out", "未吃": "skip" }[value.replace(/（.*$/, "")] || "",
+      source: { "自己做饭": "home", "食堂": "canteen", "点外卖": "takeout", "外出吃": "out", "未吃": "skip" }[value.replace(/（.*$/, "")] || "",
       quality: value.includes("均衡") ? "balanced" : value.includes("偏油/重口") ? "heavy" : value.includes("随便应付") ? "quick" : "",
     };
   });
@@ -3018,32 +3149,114 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
   });
 }
 
-function buildLifeSummary(records) {
-  const mealCounts = { home: 0, takeout: 0, out: 0, skip: 0 };
+function buildLifeSummary(records, month = "") {
+  const normalizedRecords = normalizeLifeRecordList(records);
+  const visibleRecords = normalizedRecords.filter((record) => isDateInMonth(record.date, month));
+  const mealCounts = { home: 0, canteen: 0, takeout: 0, out: 0, skip: 0 };
+  const mealQualityCounts = { balanced: 0, heavy: 0, quick: 0 };
+  const mealSlotCounts = { breakfast: 0, lunch: 0, dinner: 0 };
+  const energyCounts = { low: 0, medium: 0, high: 0 };
+  const moodCounts = { low: 0, medium: 0, high: 0 };
   const sleepMinutes = [];
+  let sleepRecordDays = 0;
   let lateSleepDays = 0;
-  normalizeLifeRecordList(records).forEach((record) => {
-    const minutes = getSleepMinutes(record.sleepTime, record.wakeTime);
-    if (minutes > 0) {
-      sleepMinutes.push(minutes);
+  let adequateSleepDays = 0;
+  let shortSleepDays = 0;
+  let earlyWakeDays = 0;
+  let fullMealRecordDays = 0;
+  let skippedMealDays = 0;
+  let energyDays = 0;
+  let moodDays = 0;
+  let totalEnergyScore = 0;
+  let totalMoodScore = 0;
+  const lateSleepDates = new Set();
+
+  visibleRecords.forEach((record) => {
+    const wake = timeToMinutes(record.wakeTime);
+    if (wake >= 0 && wake <= 7 * 60) {
+      earlyWakeDays += 1;
     }
-    if (isLateSleepTime(record.sleepTime)) {
-      lateSleepDays += 1;
+    if (record.energy && energyCounts[record.energy] !== undefined) {
+      energyCounts[record.energy] += 1;
+      energyDays += 1;
+      totalEnergyScore += lifeLevelScore(record.energy);
+    }
+    if (record.mood && moodCounts[record.mood] !== undefined) {
+      moodCounts[record.mood] += 1;
+      moodDays += 1;
+      totalMoodScore += lifeLevelScore(record.mood);
+    }
+    const mealSources = LIFE_MEALS.map(([key]) => record.meals[key]?.source || "");
+    if (mealSources.every(Boolean)) {
+      fullMealRecordDays += 1;
+    }
+    if (mealSources.some((source) => source === "skip")) {
+      skippedMealDays += 1;
     }
     LIFE_MEALS.forEach(([key]) => {
-      const source = record.meals[key]?.source;
+      const meal = record.meals[key] || {};
+      const source = meal.source;
+      const quality = meal.quality;
+      if (source) {
+        mealSlotCounts[key] += 1;
+      }
       if (source && mealCounts[source] !== undefined) {
         mealCounts[source] += 1;
       }
+      if (quality && mealQualityCounts[quality] !== undefined) {
+        mealQualityCounts[quality] += 1;
+      }
     });
   });
-  const totalMeals = mealCounts.home + mealCounts.takeout + mealCounts.out;
+
+  normalizedRecords.forEach((record) => {
+    const sleepDate = getLifeSleepDate(record);
+    if (!isDateInMonth(sleepDate, month)) {
+      return;
+    }
+    if (timeToMinutes(record.sleepTime) >= 0) {
+      sleepRecordDays += 1;
+    }
+    const minutes = getSleepMinutes(record.sleepTime, record.wakeTime);
+    if (minutes > 0) {
+      sleepMinutes.push(minutes);
+      if (minutes >= 8 * 60 && minutes <= 9 * 60) {
+        adequateSleepDays += 1;
+      }
+      if (minutes < 8 * 60) {
+        shortSleepDays += 1;
+      }
+    }
+    if (isLateSleepTime(record.sleepTime) && !lateSleepDates.has(sleepDate)) {
+      lateSleepDates.add(sleepDate);
+      lateSleepDays += 1;
+    }
+  });
+  const trackedMeals = mealCounts.home + mealCounts.canteen + mealCounts.takeout + mealCounts.out + mealCounts.skip;
+  const trackedMealQualities = mealQualityCounts.balanced + mealQualityCounts.heavy + mealQualityCounts.quick;
   return {
-    recordDays: normalizeLifeRecordList(records).length,
+    recordDays: visibleRecords.length,
+    sleepRecordDays,
     averageSleepMinutes: sleepMinutes.length ? Math.round(sleepMinutes.reduce((sum, value) => sum + value, 0) / sleepMinutes.length) : 0,
+    shortestSleepMinutes: sleepMinutes.length ? Math.min(...sleepMinutes) : 0,
+    longestSleepMinutes: sleepMinutes.length ? Math.max(...sleepMinutes) : 0,
     lateSleepDays,
+    adequateSleepDays,
+    shortSleepDays,
+    earlyWakeDays,
     mealCounts,
-    totalMeals,
+    mealQualityCounts,
+    mealSlotCounts,
+    fullMealRecordDays,
+    skippedMealDays,
+    energyCounts,
+    moodCounts,
+    energyDays,
+    moodDays,
+    averageEnergyScore: energyDays ? totalEnergyScore / energyDays : 0,
+    averageMoodScore: moodDays ? totalMoodScore / moodDays : 0,
+    trackedMeals,
+    trackedMealQualities,
   };
 }
 
@@ -3069,6 +3282,22 @@ function isLateSleepTime(sleepTime) {
   return minutes >= (21 * 60 + 55) || minutes < 12 * 60;
 }
 
+function getLifeSleepDate(record) {
+  const recordDate = String(record?.date || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(recordDate)) {
+    return "";
+  }
+  const sleep = timeToMinutes(record?.sleepTime);
+  if (sleep < 0) {
+    return "";
+  }
+  const wake = timeToMinutes(record?.wakeTime);
+  if (wake >= 0) {
+    return sleep > wake ? shiftDateKey(recordDate, -1) : recordDate;
+  }
+  return sleep >= 12 * 60 ? shiftDateKey(recordDate, -1) : recordDate;
+}
+
 function timeToMinutes(value) {
   const match = /^(\d{2}):(\d{2})$/.exec(String(value || ""));
   if (!match) {
@@ -3083,8 +3312,23 @@ function lifeLevelText(value) {
   return ({ low: "低", medium: "中", high: "高" })[value] || "";
 }
 
+function lifeLevelScore(value) {
+  return ({ low: 1, medium: 2, high: 3 })[value] || 0;
+}
+
+function formatLifeScore(value) {
+  const score = Number(value) || 0;
+  return score > 0 ? `${score.toFixed(1)}/3` : "--";
+}
+
+function isDateInMonth(date, month) {
+  const normalizedDate = String(date || "").trim();
+  const normalizedMonth = String(month || "").trim();
+  return Boolean(normalizedDate && normalizedMonth && normalizedDate.startsWith(`${normalizedMonth}-`));
+}
+
 function lifeMealSourceText(value) {
-  return ({ home: "自己做饭", takeout: "点外卖", out: "外出吃", skip: "未吃" })[value] || "未记录";
+  return ({ home: "自己做饭", canteen: "食堂", takeout: "点外卖", out: "外出吃", skip: "未吃" })[value] || "未记录";
 }
 
 function lifeMealQualityText(value) {

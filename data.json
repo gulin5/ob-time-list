@@ -8,6 +8,145 @@
     "version": 1,
     "tasks": [
       {
+        "id": "task:2026-09-04::百词斩",
+        "uid": "task:2026-09-04::百词斩",
+        "title": "百词斩",
+        "date": "2026-09-04",
+        "status": "completed",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 40,
+        "summary": "",
+        "pomodoros": [
+          {
+            "id": "mtmiw71t-8royox",
+            "startedAt": "2026-09-04T04:15:00.000Z",
+            "endedAt": "2026-09-04T04:55:00.000Z",
+            "minutes": 40
+          }
+        ],
+        "manualEntries": []
+      },
+      {
+        "id": "task:2026-09-04::多邻国",
+        "uid": "task:2026-09-04::多邻国",
+        "title": "多邻国",
+        "date": "2026-09-04",
+        "status": "completed",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 50,
+        "summary": "",
+        "pomodoros": [
+          {
+            "id": "mtmiw71t-46entl",
+            "startedAt": "2026-09-04T03:38:00.000Z",
+            "endedAt": "2026-09-04T04:03:00.000Z",
+            "minutes": 25
+          }
+        ],
+        "manualEntries": [
+          {
+            "id": "mtmiw71t-b9ynla",
+            "minutes": 15,
+            "recordedAt": "2026-09-04T01:09:00.000Z",
+            "note": ""
+          },
+          {
+            "id": "mtmiw71t-crwm2p",
+            "minutes": 10,
+            "recordedAt": "2026-09-04T01:20:00.000Z",
+            "note": ""
+          }
+        ]
+      },
+      {
+        "id": "task:2026-09-04::踝泵",
+        "uid": "task:2026-09-04::踝泵",
+        "title": "踝泵",
+        "date": "2026-09-04",
+        "status": "pending",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 0,
+        "summary": "",
+        "pomodoros": [],
+        "manualEntries": []
+      },
+      {
+        "id": "task:2026-09-04::看书",
+        "uid": "task:2026-09-04::看书",
+        "title": "看书",
+        "date": "2026-09-04",
+        "status": "pending",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 0,
+        "summary": "",
+        "pomodoros": [],
+        "manualEntries": []
+      },
+      {
+        "id": "task:2026-09-04::毛笔字",
+        "uid": "task:2026-09-04::毛笔字",
+        "title": "毛笔字",
+        "date": "2026-09-04",
+        "status": "pending",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 0,
+        "summary": "",
+        "pomodoros": [],
+        "manualEntries": []
+      },
+      {
+        "id": "task:2026-09-04::日语新闻",
+        "uid": "task:2026-09-04::日语新闻",
+        "title": "日语新闻",
+        "date": "2026-09-04",
+        "status": "pending",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 0,
+        "summary": "",
+        "pomodoros": [],
+        "manualEntries": []
+      },
+      {
+        "id": "task:2026-09-04::英语听力",
+        "uid": "task:2026-09-04::英语听力",
+        "title": "英语听力",
+        "date": "2026-09-04",
+        "status": "pending",
+        "source": "",
+        "sourceFile": "",
+        "createdAt": "2026-09-04T05:38:08.945Z",
+        "completedAt": "",
+        "abandonedAt": "",
+        "actualMinutes": 0,
+        "summary": "",
+        "pomodoros": [],
+        "manualEntries": []
+      },
+      {
         "id": "mtkxglnh-w58dho",
         "uid": "mtkxglnh-8glozh",
         "title": "插件新增功能",
@@ -1440,22 +1579,44 @@
     "dismissedHabitTasks": {},
     "lifeRecords": {
       "2026-09-03": {
+        "date": "",
         "wakeTime": "06:58",
-        "sleepTime": "20:30",
-        "energy": "medium",
-        "mood": "medium",
+        "sleepTime": "22:33",
+        "energy": "high",
+        "mood": "",
         "meals": {
           "breakfast": {
             "source": "home",
             "quality": "balanced"
           },
           "lunch": {
-            "source": "out",
+            "source": "canteen",
             "quality": "balanced"
           },
           "dinner": {
+            "source": "canteen",
+            "quality": "heavy"
+          }
+        }
+      },
+      "2026-09-04": {
+        "date": "",
+        "wakeTime": "06:30",
+        "sleepTime": "22:30",
+        "energy": "low",
+        "mood": "",
+        "meals": {
+          "breakfast": {
             "source": "home",
             "quality": "balanced"
+          },
+          "lunch": {
+            "source": "canteen",
+            "quality": "heavy"
+          },
+          "dinner": {
+            "source": "",
+            "quality": ""
           }
         }
       }
