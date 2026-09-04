@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
 const LIFE_CALLOUT_TYPE = "time-list-life";
+const TASK_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
 const LIFE_MEALS = [["breakfast", "早餐"], ["lunch", "午餐"], ["dinner", "晚餐"]];
 const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
 const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
@@ -1725,59 +1726,36 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   async syncTasksToDailyNote(tasks) {
-    for (const task of tasks) {
-      await this.writeTaskToDailyNote(task);
+    const dates = [...new Set((Array.isArray(tasks) ? tasks : []).map((task) => task.date).filter(Boolean))];
+    for (const date of dates) {
+      await this.syncTasksForDateToDailyNote(date);
     }
   }
 
   async writeTaskToDailyNote(task) {
+    await this.syncTasksForDateToDailyNote(task.date);
+  }
+
+  async syncTasksForDateToDailyNote(date, removedTasks = []) {
     if (!this.settings.syncToDailyNote) {
       return;
     }
 
-    const file = await this.ensureDailyNoteFile(task.date);
+    const file = await this.ensureDailyNoteFile(date);
     if (!file) {
       throw new Error("没有找到当天日记文件");
     }
+    const tasks = sortTasks(this.state.tasks.filter((item) => item.date === date));
 
     await this.app.vault.process(file, (content) => {
-      const lines = normalizeLineBreaks(content).split("\n");
-      removeManagedTaskRegionMarkers(lines);
-      removeTaskMetadataMarkers(lines);
-      const index = findTaskLineIndex(lines, task);
-      const nextLines = [renderDailyNoteLine(task), ...renderTaskDetailLines(task)];
-      if (index >= 0) {
-        const end = findTaskDetailEnd(lines, index);
-        lines.splice(index, end - index, ...nextLines);
-      } else {
-        appendTaskRecord(lines, nextLines);
-      }
-      return lines.join("\n");
+      return replaceDailyNoteTaskBlock(content, tasks, removedTasks, date);
     });
 
     this.lastDailyNoteSyncAt = Date.now();
   }
 
   async deleteTaskFromDailyNote(task) {
-    if (!this.settings.syncToDailyNote) {
-      return;
-    }
-
-    const file = this.findDailyNoteFile(task.date);
-    if (!file) {
-      return;
-    }
-
-    await this.app.vault.process(file, (content) => {
-      const lines = normalizeLineBreaks(content).split("\n");
-      const index = findTaskLineIndex(lines, task);
-      if (index < 0) {
-        return content;
-      }
-      const end = findTaskDetailEnd(lines, index);
-      lines.splice(index, end - index);
-      return trimTrailingBlankLines(lines).join("\n");
-    });
+    await this.syncTasksForDateToDailyNote(task.date, [task]);
   }
 
   async syncFromDailyNote(date) {
@@ -1979,7 +1957,7 @@ function parseHabitTitles(markdown) {
 }
 
 function parseDailyNoteTasks(markdown, date) {
-  const lines = normalizeLineBreaks(markdown).split("\n");
+  const lines = unwrapTaskCalloutLines(markdown);
   const records = [];
   for (let index = 0; index < lines.length; index += 1) {
     const record = parseDailyNoteTaskLine(lines[index], date);
@@ -2182,6 +2160,88 @@ function removeManagedTaskRegionMarkers(lines) {
   }
 }
 
+function replaceDailyNoteTaskBlock(content, tasks, removedTasks = [], date = "") {
+  const lines = normalizeLineBreaks(content).split("\n");
+  removeManagedTaskBlock(lines);
+  removeExistingTaskRecords(lines, [...tasks, ...removedTasks]);
+
+  const taskLines = sortTasks(tasks).flatMap((task) => [renderDailyNoteLine(task), ...renderTaskDetailLines(task)]);
+  if (taskLines.length === 0) {
+    return trimTrailingBlankLines(lines).join("\n");
+  }
+
+  while (lines.length > 0 && String(lines[lines.length - 1] || "").trim() === "") {
+    lines.pop();
+  }
+  if (lines.length > 0) {
+    lines.push("");
+  }
+  lines.push(`> [!${TASK_CALLOUT_TYPE}] 任务清单${date ? ` · ${date}` : ""}`);
+  taskLines.forEach((line) => lines.push(`> ${line}`));
+  return lines.join("\n");
+}
+
+function removeManagedTaskBlock(lines) {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (!isTaskCalloutHeader(lines[index])) {
+      continue;
+    }
+    let calloutEnd = index + 1;
+    while (calloutEnd < lines.length && /^>/.test(String(lines[calloutEnd] || ""))) {
+      calloutEnd += 1;
+    }
+    lines.splice(index, calloutEnd - index);
+  }
+  const start = lines.findIndex((line) => String(line || "").trim() === TIME_LIST_BLOCK_START);
+  if (start < 0) {
+    return;
+  }
+  const end = lines.findIndex((line, index) => index > start && String(line || "").trim() === TIME_LIST_BLOCK_END);
+  lines.splice(start, end >= 0 ? end - start + 1 : 1);
+}
+
+function isTaskCalloutHeader(line) {
+  const types = [TASK_CALLOUT_TYPE, "time-list-tasks"].map(escapeRegExp).join("|");
+  return new RegExp(`^> \\[!(?:${types})\\] 任务清单(?: · \\d{4}-\\d{2}-\\d{2})?\\s*$`).test(String(line || ""));
+}
+
+function unwrapTaskCalloutLines(markdown) {
+  const lines = normalizeLineBreaks(markdown).split("\n");
+  const unwrapped = [];
+  let insideTaskCallout = false;
+  lines.forEach((line) => {
+    if (isTaskCalloutHeader(line)) {
+      insideTaskCallout = true;
+      return;
+    }
+    if (insideTaskCallout) {
+      const match = /^>\s?(.*)$/.exec(line);
+      if (match) {
+        unwrapped.push(match[1]);
+        return;
+      }
+      insideTaskCallout = false;
+    }
+    unwrapped.push(line);
+  });
+  return unwrapped;
+}
+
+function removeExistingTaskRecords(lines, tasks) {
+  const titles = new Set((Array.isArray(tasks) ? tasks : []).map((task) => normalizeTitleKey(task?.title)).filter(Boolean));
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (!isTimeListTaskLine(lines[index])) {
+      continue;
+    }
+    const title = normalizeTitleKey(cleanTaskText(stripTaskMetadata(lines[index])));
+    if (!titles.has(title)) {
+      continue;
+    }
+    const end = findTaskDetailEnd(lines, index);
+    lines.splice(index, end - index);
+  }
+}
+
 function removeTaskMetadataMarkers(lines) {
   for (let index = 0; index < lines.length; index += 1) {
     if (isTimeListTaskLine(lines[index]) && parseTaskMetadata(lines[index])) {
@@ -2192,7 +2252,6 @@ function removeTaskMetadataMarkers(lines) {
 
 function cleanDailyNoteTaskMarkers(content) {
   const lines = normalizeLineBreaks(content).split("\n");
-  removeManagedTaskRegionMarkers(lines);
   removeTaskMetadataMarkers(lines);
   return lines.join("\n");
 }
