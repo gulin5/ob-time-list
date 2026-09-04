@@ -15,14 +15,14 @@
         "status": "completed",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 40,
         "summary": "",
         "pomodoros": [
           {
-            "id": "mtmkai98-17wz16",
+            "id": "mtmljwvi-7kpebq",
             "startedAt": "2026-09-04T04:15:00.000Z",
             "endedAt": "2026-09-04T04:55:00.000Z",
             "minutes": 40
@@ -38,14 +38,14 @@
         "status": "completed",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 50,
         "summary": "",
         "pomodoros": [
           {
-            "id": "mtmkai98-dy26ur",
+            "id": "mtmljwvi-xghvzy",
             "startedAt": "2026-09-04T03:38:00.000Z",
             "endedAt": "2026-09-04T04:03:00.000Z",
             "minutes": 25
@@ -53,13 +53,13 @@
         ],
         "manualEntries": [
           {
-            "id": "mtmkai98-lvxcsg",
+            "id": "mtmljwvi-axx0p0",
             "minutes": 15,
             "recordedAt": "2026-09-04T01:09:00.000Z",
             "note": ""
           },
           {
-            "id": "mtmkai98-d05pii",
+            "id": "mtmljwvi-48j6ai",
             "minutes": 10,
             "recordedAt": "2026-09-04T01:20:00.000Z",
             "note": ""
@@ -74,7 +74,7 @@
         "status": "pending",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 0,
@@ -90,7 +90,7 @@
         "status": "pending",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 0,
@@ -106,7 +106,7 @@
         "status": "pending",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 0,
@@ -122,7 +122,7 @@
         "status": "pending",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 0,
@@ -138,7 +138,7 @@
         "status": "pending",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 0,
@@ -154,17 +154,17 @@
         "status": "completed",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
-        "completedAt": "2026-09-04T06:18:11.531Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
+        "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 45,
         "summary": "",
         "pomodoros": [],
         "manualEntries": [
           {
-            "id": "mtmkbiyq-ri318o",
+            "id": "mtmljwvi-ctswnf",
             "minutes": 45,
-            "recordedAt": "2026-09-04T06:18:03.842Z",
+            "recordedAt": "2026-09-04T06:18:00.000Z",
             "note": ""
           }
         ]
@@ -177,7 +177,7 @@
         "status": "pending",
         "source": "",
         "sourceFile": "",
-        "createdAt": "2026-09-04T06:17:16.268Z",
+        "createdAt": "2026-09-04T06:52:34.734Z",
         "completedAt": "",
         "abandonedAt": "",
         "actualMinutes": 0,
