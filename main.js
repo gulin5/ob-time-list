@@ -16,12 +16,12 @@ const VIEW_TYPE_TIME_LIST = "time-list-view";
 const DEFAULT_SETTINGS = {
   dailyFolder: "",
   habitFile: "",
-  syncToDailyNote: true,
 };
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
 const LIFE_CALLOUT_TYPE = "time-list-life";
 const TASK_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
+const DIARY_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
 const LIFE_MEALS = [["breakfast", "早餐"], ["lunch", "午餐"], ["dinner", "晚餐"]];
 const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
 const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
@@ -90,12 +90,13 @@ class TimeListSettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.dailyFolder = normalizeFolderInput(value);
             await this.plugin.savePluginData();
+            await this.plugin.refreshToday(true);
           });
       });
 
     new Setting(containerEl)
       .setName("习惯文件")
-      .setDesc("填写一个 Markdown 文件路径，刷新时会把每一行导入为今日习惯任务。")
+      .setDesc("填写一个 Markdown 文件路径，点击顶部导入按钮可添加今日习惯任务。")
       .addText((text) => {
         text
           .setPlaceholder("例如 Daily/habits.md")
@@ -107,16 +108,9 @@ class TimeListSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("同步到今日日记")
-      .setDesc("创建、完成、放弃、补记时长时写回到今日日记。")
-      .addToggle((toggle) => {
-        toggle
-          .setValue(this.plugin.settings.syncToDailyNote !== false)
-          .onChange(async (value) => {
-            this.plugin.settings.syncToDailyNote = value;
-            await this.plugin.savePluginData();
-          });
-      });
+      .setName("数据保存")
+      .setDesc("任务、生活打卡、日记与计时记录均保存在日记文件中，插件只保存设置。习惯任务通过顶部导入按钮添加。");
+
   }
 }
 
@@ -251,12 +245,14 @@ class FinishTaskModal extends Modal {
 class DailyTimeListPlugin extends Plugin {
   async onload() {
     await this.loadPluginData();
-    await this.syncLifeRecordsFromDailyNotes();
 
     this.currentTab = "tasks";
     this.summaryMonth = monthKey(todayKey());
     this.analysisMonth = monthKey(todayKey());
     this.lifeMonth = monthKey(todayKey());
+    this.diaryDate = todayKey();
+    this.diaryDrafts = new Map();
+    this.lifeDrafts = new Map();
     this.summaryFocusDate = todayKey();
     this.calendarPanelMode = "month";
     this.calendarNoteCache = new Map();
@@ -265,6 +261,7 @@ class DailyTimeListPlugin extends Plugin {
     this.timerHandle = null;
     this.view = null;
     this.lastDailyNoteSyncAt = 0;
+    try { await this.reloadFileState(); } catch (error) { notice(`读取笔记失败：${error.message}`); }
 
     this.registerView(VIEW_TYPE_TIME_LIST, (leaf) => new TimeListView(leaf, this));
     this.addSettingTab(new TimeListSettingTab(this.app, this));
@@ -289,7 +286,9 @@ class DailyTimeListPlugin extends Plugin {
 
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultChange(file)));
     this.registerEvent(this.app.vault.on("create", (file) => this.handleVaultChange(file)));
-    this.registerEvent(this.app.vault.on("rename", (file) => this.handleVaultChange(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultChange(file, oldPath)));
+
+    this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultChange(file)));
 
     this.app.workspace.onLayoutReady(() => {
       this.startTicker();
@@ -299,38 +298,124 @@ class DailyTimeListPlugin extends Plugin {
 
   async onunload() {
     this.stopTicker();
+    if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
+    await this.fileOperationQueue?.catch(() => undefined);
     await this.app.workspace.detachLeavesOfType(VIEW_TYPE_TIME_LIST);
   }
 
   async loadPluginData() {
     const stored = (await this.loadData()) || {};
-    this.settings = {
-      ...DEFAULT_SETTINGS,
-      ...(stored.settings || {}),
-    };
-    this.state = {
-      ...clone(DEFAULT_STATE),
-      ...(stored.state || {}),
-      tasks: Array.isArray(stored?.state?.tasks)
-        ? stored.state.tasks.map(normalizeTask)
-        : [],
-    };
-    this.state.activePomodoro = normalizeActivePomodoro(this.state.activePomodoro);
-    this.state.dismissedHabitTasks = normalizeDismissedHabitTasks(this.state.dismissedHabitTasks);
-    this.state.lifeRecords = normalizeLifeRecords(this.state.lifeRecords);
-    this.state.tasks = dedupeTasks(this.state.tasks);
+    this.settings = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
+    delete this.settings.syncToDailyNote;
+    this.state = clone(DEFAULT_STATE);
+    this.fileOperationQueue = Promise.resolve();
+    this.storageVersion = 2;
+    if (stored.storageVersion !== 2 && stored.state && Object.keys(stored.state).length) {
+      // Archive before replacing plugin data; never merge an old cache into live notes.
+      const base = "Daily Time List 旧数据恢复备份";
+      let backupPath = `${base}.md`;
+      let suffix = 1;
+      while (this.app.vault.getAbstractFileByPath(backupPath)) backupPath = `${base} ${suffix++}.md`;
+      await this.app.vault.create(backupPath, buildLegacyRecoveryNote(stored.state));
+      notice(`旧插件数据已备份到「${backupPath}」，当前记录以日记文件为准。`);
+    }
+    await this.savePluginData();
   }
 
   async savePluginData() {
-    // Note updates can trigger another sync while a save is in flight; serialize writes to data.json.
     const previousSave = this.pluginDataSaveQueue || Promise.resolve();
-    this.pluginDataSaveQueue = previousSave
-      .catch(() => undefined)
-      .then(() => this.saveData({
-        settings: this.settings,
-        state: this.state,
-      }));
+    this.pluginDataSaveQueue = previousSave.catch(() => undefined).then(() => this.saveData({
+      storageVersion: this.storageVersion || 2,
+      settings: this.settings,
+    }));
     await this.pluginDataSaveQueue;
+  }
+
+  queueFileOperation(operation) {
+    const next = (this.fileOperationQueue || Promise.resolve()).catch(() => undefined).then(operation);
+    this.fileOperationQueue = next;
+    return next;
+  }
+
+  async reloadFileState() {
+    const tasks = [];
+    const lifeRecords = {};
+    const dismissedHabitTasks = {};
+    const activeSessions = [];
+    const cache = new Map();
+    const dateFiles = new Map();
+    const folder = normalizeFolderInput(this.settings.dailyFolder);
+    try {
+      const files = folder ? this.listDailyFolderMarkdownFiles(folder) : [];
+      for (const file of files) {
+        const date = inferDateKeyFromFile(file);
+        if (!date) continue;
+        if (dateFiles.has(date)) throw new Error(`${date} 对应多个日记文件：${dateFiles.get(date)}、${file.path}。请保留一个对应日期的文件。`);
+        dateFiles.set(date, file.path);
+        const content = await this.app.vault.read(file);
+        const records = parseDailyNoteTasks(content, date);
+        tasks.push(...records);
+        cache.set(date, dedupeTasks([...(cache.get(date) || []), ...records]));
+        const life = parseLifeRecordBlock(content, date);
+        if (life) lifeRecords[date] = life;
+        const runtime = parseDailyRuntime(content);
+        dismissedHabitTasks[date] = runtime.dismissedHabitTasks;
+        if (runtime.activePomodoro) activeSessions.push({ ...runtime.activePomodoro, date });
+      }
+      // Publish a complete snapshot, so deleted notes/blocks disappear from every view.
+      this.state = {
+        ...clone(DEFAULT_STATE), tasks: dedupeTasks(tasks), lifeRecords, dismissedHabitTasks,
+        activePomodoro: activeSessions.sort((a, b) => b.startedAt - a.startedAt)
+          .find((active) => tasks.some((task) => task.id === active.taskId)) || null,
+      };
+      this.calendarNoteCache = cache;
+      this.calendarLoadedDates = new Set(cache.keys());
+      this.fileReadError = "";
+    } catch (error) {
+      this.state = clone(DEFAULT_STATE);
+      this.calendarNoteCache = new Map();
+      this.calendarLoadedDates = new Set();
+      this.fileReadError = error.message;
+      throw error;
+    }
+  }
+
+  async mutateDailyNote(date, update, create = false) {
+    const folder = this.settings.dailyFolder;
+    return this.queueFileOperation(async () => {
+      if (folder !== this.settings.dailyFolder) throw new Error("日记文件夹设置已改变，请重新打开页面后保存。");
+      const matching = this.listDailyFolderMarkdownFiles().filter((file) => inferDateKeyFromFile(file) === date);
+      if (matching.length > 1) throw new Error(`${date} 对应多个日记文件，请先核对文件。`);
+      const file = create ? await this.ensureDailyNoteFile(date) : this.findDailyNoteFile(date);
+      if (!file) throw new Error("日记文件不存在，请检查日记文件夹或刷新列表。");
+      await this.app.vault.process(file, (content) => update(content));
+      try {
+        await this.reloadFileState();
+      } catch (error) {
+        notice(`文件已写入，但重新读取失败：${error.message}`);
+      }
+      this.render();
+    });
+  }
+
+  async updateTaskInFile(taskId, update, remove = false) {
+    const reference = this.findTask(taskId);
+    if (!reference) throw new Error("任务已不存在，请刷新列表。");
+    await this.mutateDailyNote(reference.date, (content) => {
+      const tasks = parseDailyNoteTasks(content, reference.date);
+      const index = tasks.findIndex((task) => task.id === taskId);
+      if (index < 0) throw new Error("文件中的任务已被删除或重命名，请刷新后操作。");
+      const previous = tasks[index];
+      const runtime = parseDailyRuntime(content);
+      if (remove) {
+        tasks.splice(index, 1);
+        runtime.dismissedHabitTasks = [...new Set([...runtime.dismissedHabitTasks, normalizeTitleKey(previous.title)])];
+        if (runtime.activePomodoro?.taskId === taskId) runtime.activePomodoro = null;
+      } else {
+        update(tasks[index], runtime);
+      }
+      return replaceDailyRuntime(replaceDailyNoteTaskBlock(content, tasks, remove ? [previous] : [], reference.date), runtime);
+    });
   }
 
   attachView(view) {
@@ -363,6 +448,11 @@ class DailyTimeListPlugin extends Plugin {
     this.stopTicker();
     this.timerHandle = window.setInterval(() => {
       if (this.state.activePomodoro) {
+        if (this.currentTab === "life" || this.currentTab === "diary") {
+          const clock = this.view?.contentEl.querySelector(".time-list-timer-clock");
+          if (clock) clock.setText(formatClock(getActiveElapsedMs(this.state.activePomodoro)));
+          return;
+        }
         this.render();
       }
     }, 1000);
@@ -375,60 +465,18 @@ class DailyTimeListPlugin extends Plugin {
     }
   }
 
-  handleVaultChange(file) {
-    if (!file || typeof file.path !== "string") {
-      return;
+  handleVaultChange(file, oldPath = "") {
+    if (!file) return;
+    const isFolder = file.extension === undefined;
+    if (!isFolder && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
+    for (const [key, draft] of this.diaryDrafts || []) {
+      if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
     }
-    if (!this.isDailyNoteScopedFile(file)) {
-      return;
-    }
-    const date = inferDateKeyFromFile(file);
-    if (date) {
-      this.calendarLoadedDates.delete(date);
-      this.calendarNoteCache.delete(date);
-    } else {
-      this.calendarLoadedDates.clear();
-      this.calendarNoteCache.clear();
-    }
-    void this.syncLifeRecordFromDailyNoteFile(file).then((changed) => {
-      if (changed && this.currentTab === "life") {
-        this.render();
-      }
-    });
-    if (this.currentTab === "calendar" || this.currentTab === "analysis") {
-      this.render();
-    }
-  }
-
-  async syncLifeRecordsFromDailyNotes() {
-    let changed = false;
-    const files = this.listDailyFolderMarkdownFiles();
-    for (const file of files) {
-      changed = await this.syncLifeRecordFromDailyNoteFile(file, false) || changed;
-    }
-    if (changed) {
-      await this.savePluginData();
-    }
-  }
-
-  async syncLifeRecordFromDailyNoteFile(file, save = true) {
-    const date = inferDateKeyFromFile(file);
-    if (!date) {
-      return false;
-    }
-    const record = parseLifeRecordBlock(await this.app.vault.cachedRead(file), date);
-    if (!record) {
-      return false;
-    }
-    const previous = normalizeLifeRecord(this.state.lifeRecords?.[date]);
-    if (JSON.stringify(previous) === JSON.stringify(record)) {
-      return false;
-    }
-    this.state.lifeRecords[date] = record;
-    if (save) {
-      await this.savePluginData();
-    }
-    return true;
+    if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
+    this.fileRefreshHandle = window.setTimeout(() => {
+      this.fileRefreshHandle = null;
+      void this.refreshToday(true);
+    }, 150);
   }
 
   render() {
@@ -440,6 +488,7 @@ class DailyTimeListPlugin extends Plugin {
     root.empty();
 
     const wrapper = root.createDiv({ cls: "time-list-root" });
+    if (this.fileReadError) wrapper.createDiv({ cls: "time-list-empty", text: `读取笔记失败：${this.fileReadError}。请检查文件后点击刷新。` });
 
     const toolbar = wrapper.createDiv({ cls: "time-list-toolbar-card" });
 
@@ -456,10 +505,10 @@ class DailyTimeListPlugin extends Plugin {
         includeDismissed: true,
       }));
     }
-    addIconButton(headerActions, "heart-pulse", "生活打卡", () => {
-      this.currentTab = "life";
+    addIconButton(headerActions, "book-open", "日记", () => {
+      this.currentTab = "diary";
       this.render();
-    });
+    }, this.currentTab === "diary" ? "is-active" : "");
     addIconButton(headerActions, "refresh-cw", "刷新", () => this.refreshToday(false));
     addIconButton(headerActions, "settings", "设置", () => this.openSettings());
 
@@ -499,6 +548,8 @@ class DailyTimeListPlugin extends Plugin {
       this.renderAnalysis(wrapper);
     } else if (this.currentTab === "life") {
       this.renderLife(wrapper);
+    } else if (this.currentTab === "diary") {
+      this.renderDiary(wrapper);
     } else {
       this.renderTasks(wrapper);
     }
@@ -663,10 +714,132 @@ class DailyTimeListPlugin extends Plugin {
     });
   }
 
+  diaryDraftKey(date) {
+    return `${this.settings.dailyFolder}/${date}`;
+  }
+
+  renderDiary(wrapper) {
+    const date = this.diaryDate;
+    const section = wrapper.createDiv({ cls: "time-list-section time-list-diary-section" });
+    const card = section.createDiv({ cls: "time-list-summary-card time-list-diary-card" });
+    const head = card.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar time-list-diary-toolbar" });
+    addIconButton(head, "chevron-left", "前一天", () => {
+      this.diaryDate = shiftDateKey(date, -1);
+      this.render();
+    });
+    const dateInput = head.createEl("input", { type: "date", attr: { "aria-label": "日记日期" } });
+    dateInput.value = date;
+    dateInput.addEventListener("change", () => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value) && dateInput.checkValidity()) {
+        this.diaryDate = dateInput.value;
+        this.render();
+      }
+    });
+    addIconButton(head, "chevron-right", "后一天", () => {
+      this.diaryDate = shiftDateKey(date, 1);
+      this.render();
+    });
+    addIconButton(head, "rotate-ccw", "回到今天", () => {
+      this.diaryDate = todayKey();
+      this.render();
+    });
+    card.createEl("strong", { text: `${date} 日记` });
+    if (!normalizeFolderInput(this.settings.dailyFolder)) {
+      card.createDiv({ cls: "time-list-empty", text: "先在设置中填写日记文件夹，即可查看和写日记。" });
+      card.createEl("button", { text: "打开设置" }).addEventListener("click", () => this.openSettings());
+      return;
+    }
+    const key = this.diaryDraftKey(date);
+    const draft = this.diaryDrafts.get(key);
+    if (!draft) {
+      this.diaryDrafts.set(key, { loading: true });
+      void this.loadDiaryDraft(date, key);
+    }
+    if (!draft || draft.loading) {
+      card.createDiv({ cls: "time-list-empty", text: "正在读取日记…" });
+      return;
+    }
+    if (draft.error) {
+      card.createDiv({ cls: "time-list-empty", text: `读取失败：${draft.error}` });
+      card.createEl("button", { text: "重试" }).addEventListener("click", () => {
+        this.diaryDrafts.delete(key);
+        this.render();
+      });
+      return;
+    }
+    const editor = card.createEl("textarea", {
+      cls: "time-list-diary-editor",
+      attr: { "aria-label": `${date} 日记内容`, placeholder: "记录今天发生的事、感受与想法…" },
+    });
+    editor.value = draft.text;
+    editor.disabled = Boolean(draft.saving);
+    const status = card.createDiv({ cls: "time-list-life-hint", text: draft.message || (draft.dirty ? "有未保存的修改" : "可以开始记录了") });
+    editor.addEventListener("input", () => {
+      draft.text = editor.value;
+      draft.dirty = draft.text !== draft.base;
+      draft.message = "";
+      status.setText(draft.dirty ? "有未保存的修改" : "可以开始记录了");
+    });
+    const actions = card.createDiv({ cls: "time-list-modal-actions" });
+    const open = actions.createEl("button", { text: "打开日记文件" });
+    open.addEventListener("click", async () => {
+      try {
+        const file = await this.ensureDailyNoteFile(date);
+        if (file) await this.app.workspace.getLeaf("tab").openFile(file);
+      } catch (error) {
+        notice(`打开日记失败：${error.message}`);
+      }
+    });
+    const save = actions.createEl("button", { text: draft.saving ? "保存中…" : "保存日记", cls: "mod-cta" });
+    save.disabled = Boolean(draft.saving);
+    save.addEventListener("click", async () => {
+      if (draft.saving) return;
+      draft.saving = true;
+      save.disabled = true;
+      editor.disabled = true;
+      try {
+        await this.mutateDailyNote(date, (current) => {
+          const currentDiary = parseDiaryRecordBlock(current, date);
+          if (currentDiary !== draft.base && currentDiary !== draft.text) {
+            throw new Error("日记块已有其他修改，草稿已保留。请打开日记文件核对并合并内容。");
+          }
+          return replaceDiaryRecordBlock(current, draft.text, date);
+        }, true);
+        draft.base = draft.text;
+        draft.dirty = false;
+        draft.message = "已保存";
+        status.setText("已保存");
+        notice("日记已保存");
+      } catch (error) {
+        draft.message = `保存失败：${error.message}`;
+        status.setText(`保存失败：${error.message}`);
+        notice(`日记保存失败：${error.message}`);
+      } finally {
+        draft.saving = false;
+        save.disabled = false;
+        editor.disabled = false;
+        if (this.currentTab === "diary" && this.diaryDraftKey(this.diaryDate) === key) this.render();
+      }
+    });
+  }
+
+  async loadDiaryDraft(date, key) {
+    try {
+      const file = this.findDailyNoteFile(date);
+      const text = file ? parseDiaryRecordBlock(await this.app.vault.read(file), date) : "";
+      this.diaryDrafts.set(key, { text, base: text, dirty: false });
+    } catch (error) {
+      this.diaryDrafts.set(key, { error: error.message });
+    }
+    if (this.currentTab === "diary" && this.diaryDraftKey(this.diaryDate) === key) this.render();
+  }
+
   renderLife(wrapper) {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-life-section" });
     const today = todayKey();
-    const record = this.getLifeRecord(today);
+    const lifeKey = this.diaryDraftKey(today);
+    const record = this.lifeDrafts.get(lifeKey) || this.getLifeRecord(today);
+    const baseRecord = record.base || this.getLifeRecord(today);
     const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
     const head = checkin.createDiv({ cls: "time-list-card-head" });
     appendInlineIcon(head, "heart-pulse");
@@ -699,29 +872,56 @@ class DailyTimeListPlugin extends Plugin {
       mealInputs[key] = { source, quality };
     });
 
+    const exercise = checkin.createDiv({ cls: "time-list-life-meals" });
+    exercise.createEl("strong", { text: "运动记录" });
+    const exerciseGrid = exercise.createDiv({ cls: "time-list-life-fields" });
+    const exerciseType = this.renderLifeTextField(exerciseGrid, "运动项目", record.exercise.type, "例如跑步、力量训练");
+    const exerciseMinutes = this.renderLifeTextField(exerciseGrid, "运动时长（分钟）", record.exercise.minutes || "", "0");
+    exerciseMinutes.type = "number";
+    exerciseMinutes.min = "0";
+    exerciseMinutes.max = "1440";
+    exerciseMinutes.step = "1";
+    const exerciseNote = this.renderLifeTextField(exercise, "运动备注", record.exercise.note, "例如 5 公里、3 组，或今日休息");
+
+    const readDraft = () => ({
+      base: baseRecord,
+      wakeTime: wakeInput.value,
+      sleepTime: sleepInput.value,
+      energy: energyInput.value,
+      mood: moodInput.value,
+      exercise: { type: exerciseType.value, minutes: exerciseMinutes.value, note: exerciseNote.value },
+      meals: Object.fromEntries(LIFE_MEALS.map(([key]) => [key, {
+        source: mealInputs[key].source.value,
+        quality: mealInputs[key].quality.value,
+      }])),
+    });
+    const rememberDraft = () => this.lifeDrafts.set(lifeKey, readDraft());
+    checkin.addEventListener("input", rememberDraft);
+    checkin.addEventListener("change", rememberDraft);
     const actions = checkin.createDiv({ cls: "time-list-modal-actions" });
     const save = actions.createEl("button", { text: "保存生活打卡", cls: "mod-cta" });
     save.addEventListener("click", async () => {
-      const nextRecord = normalizeLifeRecord({
-        wakeTime: wakeInput.value,
-        sleepTime: sleepInput.value,
-        energy: energyInput.value,
-        mood: moodInput.value,
-        meals: Object.fromEntries(LIFE_MEALS.map(([key]) => [key, {
-          source: mealInputs[key].source.value,
-          quality: mealInputs[key].quality.value,
-        }])),
-      });
+      if (!exerciseMinutes.checkValidity()) {
+        notice("运动时长请填写 0 到 1440 之间的整数分钟。");
+        return;
+      }
+      const nextRecord = normalizeLifeRecord(readDraft());
       const sleepMinutes = getSleepMinutes(nextRecord.sleepTime, nextRecord.wakeTime);
       if (sleepMinutes > 0 && (sleepMinutes < 2 * 60 || sleepMinutes > 16 * 60)) {
         notice("睡眠时长异常，请确认入睡时间使用 24 小时制，例如晚上 10:33 应填写 22:33。");
         return;
       }
-      this.state.lifeRecords[today] = nextRecord;
-      await this.savePluginData();
-      const synced = await this.syncLifeRecordToDailyNote(today, nextRecord);
-      notice(synced ? "生活打卡已保存到今日日记" : "生活打卡已保存到插件数据");
-      this.render();
+      save.disabled = true;
+      try {
+        await this.syncLifeRecordToDailyNote(today, nextRecord, baseRecord);
+        this.lifeDrafts.delete(lifeKey);
+        notice("生活打卡已保存到今日日记");
+        this.render();
+      } catch (error) {
+        notice(`生活打卡保存未完成，请重试：${error.message}`);
+      } finally {
+        save.disabled = false;
+      }
     });
 
     const monthCard = section.createDiv({ cls: "time-list-summary-card time-list-life-month" });
@@ -752,6 +952,9 @@ class DailyTimeListPlugin extends Plugin {
     this.renderMetricCard(metrics, "早起天数", `${summary.earlyWakeDays} 天`, "sunrise");
     this.renderMetricCard(metrics, "睡眠不足", `${summary.shortSleepDays} 天`, "triangle-alert");
     this.renderMetricCard(metrics, "三餐记全", `${summary.fullMealRecordDays} 天`, "utensils-crossed");
+    this.renderMetricCard(metrics, "运动天数", `${summary.exerciseDays} 天`, "dumbbell");
+    this.renderMetricCard(metrics, "运动总时长", formatCompactMinutes(summary.exerciseMinutes), "timer");
+    this.renderMetricCard(metrics, "运动日均时长", summary.exerciseDays ? formatCompactMinutes(Math.round(summary.exerciseMinutes / summary.exerciseDays)) : "--", "activity");
 
     const breakdown = monthCard.createDiv({ cls: "time-list-life-summary-grid" });
     this.renderLifeBreakdownCard(
@@ -849,22 +1052,22 @@ class DailyTimeListPlugin extends Plugin {
       .filter((record) => hasLifeRecord(record));
   }
 
-  async syncLifeRecordToDailyNote(date, record) {
-    const file = await this.ensureDailyNoteFile(date);
-    if (!file) {
-      return false;
-    }
-    const current = await this.app.vault.cachedRead(file);
-    const block = buildLifeRecordBlock(record, date);
-    const legacyPattern = /<!--\s*time-list:life:start\s*-->[\s\S]*?<!--\s*time-list:life:end\s*-->\s*/g;
-    const calloutPattern = new RegExp(`> \\[!${escapeRegExp(LIFE_CALLOUT_TYPE)}\\] 生活打卡 · ${escapeRegExp(date)}(?:\\r?\\n>[^\\r\\n]*)*\\s*`, "g");
-    const withoutLegacy = current.replace(legacyPattern, "").replace(/\s*$/, "");
-    const next = calloutPattern.test(withoutLegacy)
-      ? withoutLegacy.replace(calloutPattern, `${block}\n`)
-      : `${withoutLegacy}\n\n${block}\n`;
-    if (next !== current) {
-      await this.app.vault.modify(file, next);
-    }
+  renderLifeTextField(parent, label, value, placeholder) {
+    const field = parent.createEl("label", { cls: "time-list-life-field" });
+    field.createSpan({ text: label });
+    const input = field.createEl("input", { type: "text", attr: { placeholder } });
+    input.value = value;
+    return input;
+  }
+
+  async syncLifeRecordToDailyNote(date, record, baseRecord) {
+    await this.mutateDailyNote(date, (content) => {
+      const current = normalizeLifeRecord(parseLifeRecordBlock(content, date));
+      if (baseRecord && JSON.stringify(current) !== JSON.stringify(normalizeLifeRecord(baseRecord)) && JSON.stringify(current) !== JSON.stringify(normalizeLifeRecord(record))) {
+        throw new Error("文件中的生活打卡已被修改，草稿已保留，请打开日记核对。");
+      }
+      return replaceLifeRecordBlock(content, record, date);
+    }, true);
     return true;
   }
 
@@ -1237,21 +1440,13 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   async loadCalendarNoteForDate(date) {
-    const file = this.findDailyNoteFile(date);
-    const nextTasks = file
-      ? dedupeTasks(parseDailyNoteTasks(await this.app.vault.cachedRead(file), date).map((task) => normalizeTask(task)))
-      : [];
-    const previous = JSON.stringify(this.calendarNoteCache.get(date) || []);
-    const next = JSON.stringify(nextTasks);
+    // The complete in-memory index is rebuilt from files at startup and on vault changes.
     this.calendarLoadedDates.add(date);
-    this.calendarNoteCache.set(date, nextTasks);
-    return previous !== next;
+    return false;
   }
 
   getCalendarTasksForDate(date) {
-    const fromNotes = this.calendarNoteCache.get(date) || [];
-    const fromState = this.state.tasks.filter((task) => task.date === date);
-    return dedupeTasks([...fromState, ...fromNotes]);
+    return this.calendarNoteCache.get(date) || [];
   }
 
   getCalendarTasksForDates(dates) {
@@ -1352,503 +1547,191 @@ class DailyTimeListPlugin extends Plugin {
 
   async addTasks(rawText) {
     const titles = parseTaskTitles(rawText);
-    if (titles.length === 0) {
-      notice("先写任务名称，一行一个。");
-      return;
-    }
-
-    const existing = new Set(this.getTodayTasks().map((task) => normalizeTitleKey(task.title)));
-    const nextTitles = titles.filter((title) => !existing.has(normalizeTitleKey(title)));
-    if (nextTitles.length === 0) {
-      notice("今天已经有同名任务了。");
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const tasks = nextTitles.map((title) => normalizeTask({
-      id: createId(),
-      uid: createId(),
-      title,
-      date: todayKey(),
-      status: "pending",
-      createdAt: now,
-      completedAt: "",
-      abandonedAt: "",
-      actualMinutes: 0,
-      summary: "",
-      pomodoros: [],
-      manualEntries: [],
-    }));
-
-    nextTitles.forEach((title) => this.undismissHabitTask(todayKey(), title));
-    this.state.tasks.unshift(...tasks);
-    await this.savePluginData();
-
+    if (!titles.length) { notice("先写任务名称，一行一个。"); return; }
+    const date = todayKey();
     try {
-      await this.syncTasksToDailyNote(tasks);
+      const tasks = titles.map((title) => normalizeTask({ title, date }));
+      const count = await this.addTaskRecordsToFile(date, tasks);
+      notice(count ? `已创建 ${count} 个任务并写入日记` : "今天已经有同名任务了。");
     } catch (error) {
-      notice(`任务已保存，但写入日记失败: ${error.message}`);
+      notice(`创建失败，任务尚未保存：${error.message}`);
     }
+  }
 
-    this.render();
-    notice(`已创建 ${tasks.length} 个任务`);
+  async runTaskAction(taskId, update, successMessage = "", remove = false) {
+    try {
+      await this.updateTaskInFile(taskId, update, remove);
+      if (successMessage) notice(successMessage);
+      return true;
+    } catch (error) {
+      notice(`操作未保存：${error.message}`);
+      return false;
+    }
   }
 
   async appendManualTime(taskId, payload = {}) {
-    const task = this.findTask(taskId);
-    if (!task) {
-      return;
-    }
-
     const minutes = clampMinutes(payload.minutes);
-    if (minutes <= 0) {
-      notice("追加时长需要大于 0 分钟。");
-      return;
-    }
-
-    task.manualEntries = normalizeManualEntries([
-      ...(task.manualEntries || []),
-      {
-        id: createId(),
-        minutes,
-        recordedAt: new Date().toISOString(),
-        note: String(payload.note || "").trim(),
-      },
-    ]);
-
-    if (task.status === "completed") {
-      task.actualMinutes = getTaskRecordedMinutes(task);
-    }
-
-    await this.savePluginData();
-
-    try {
-      await this.writeTaskToDailyNote(task);
-    } catch (error) {
-      notice(`时长已保存，但同步日记失败: ${error.message}`);
-    }
-
-    this.render();
-    notice(`已追加 ${formatMinutes(minutes)}`);
+    if (minutes <= 0) { notice("追加时长需要大于 0 分钟。"); return; }
+    return this.runTaskAction(taskId, (task) => {
+      task.manualEntries.push({ id: createId(), minutes, recordedAt: new Date().toISOString(), note: String(payload.note || "").trim() });
+      if (task.status === "completed") task.actualMinutes = getTaskRecordedMinutes(task);
+    }, `已追加 ${formatMinutes(minutes)}`);
   }
 
   async finishTask(taskId, payload = {}) {
-    const task = this.findTask(taskId);
-    if (!task) {
-      return;
-    }
-
-    if (this.state.activePomodoro?.taskId === task.id) {
-      await this.stopPomodoro(true);
-    }
-
-    const minutes = getTaskRecordedMinutes(task);
-    if (minutes <= 0) {
-      notice("先追加一些时长，再结束任务。");
-      return;
-    }
-
-    task.status = "completed";
-    task.actualMinutes = minutes;
-    task.completedAt = new Date().toISOString();
-    task.abandonedAt = "";
-    task.summary = String(payload.summary || "").trim();
-
-    await this.savePluginData();
-
-    try {
-      await this.writeTaskToDailyNote(task);
-    } catch (error) {
-      notice(`任务已结束，但同步日记失败: ${error.message}`);
-    }
-
-    this.render();
-    notice("任务已结束。");
+    return this.runTaskAction(taskId, (task, runtime) => {
+      if (runtime.activePomodoro?.taskId === task.id) {
+        appendActiveSession(task, runtime.activePomodoro);
+        runtime.activePomodoro = null;
+      }
+      const minutes = getTaskRecordedMinutes(task);
+      if (minutes <= 0) throw new Error("先追加一些时长，再结束任务。");
+      task.status = "completed";
+      task.actualMinutes = minutes;
+      task.completedAt = new Date().toISOString();
+      task.abandonedAt = "";
+      task.summary = String(payload.summary || "").trim();
+    }, "任务已结束并保存到日记。");
   }
 
   async reopenTask(taskId) {
-    const task = this.findTask(taskId);
-    if (!task) {
-      return;
-    }
-
-    task.status = "pending";
-    task.actualMinutes = 0;
-    task.completedAt = "";
-    task.abandonedAt = "";
-    task.summary = "";
-
-    await this.savePluginData();
-
-    try {
-      await this.writeTaskToDailyNote(task);
-    } catch (error) {
-      notice(`任务已恢复，但同步日记失败: ${error.message}`);
-    }
-
-    this.render();
+    return this.runTaskAction(taskId, (task) => {
+      task.status = "pending";
+      task.actualMinutes = 0;
+      task.completedAt = "";
+      task.abandonedAt = "";
+      task.summary = "";
+    });
   }
 
   async abandonTask(taskId) {
-    const task = this.findTask(taskId);
-    if (!task) {
-      return;
-    }
-
-    if (this.state.activePomodoro?.taskId === task.id) {
-      await this.stopPomodoro(false);
-    }
-
-    task.status = "abandoned";
-    task.actualMinutes = 0;
-    task.completedAt = "";
-    task.abandonedAt = new Date().toISOString();
-
-    await this.savePluginData();
-
-    try {
-      await this.writeTaskToDailyNote(task);
-    } catch (error) {
-      notice(`任务已放弃，但同步日记失败: ${error.message}`);
-    }
-
-    this.render();
+    return this.runTaskAction(taskId, (task, runtime) => {
+      if (runtime.activePomodoro?.taskId === task.id) runtime.activePomodoro = null;
+      task.status = "abandoned";
+      task.actualMinutes = 0;
+      task.completedAt = "";
+      task.abandonedAt = new Date().toISOString();
+    });
   }
 
   async deleteTask(taskId) {
-    const task = this.findTask(taskId);
-    if (!task) {
-      return;
-    }
-
-    if (this.state.activePomodoro?.taskId === task.id) {
-      await this.stopPomodoro(false);
-    }
-
-    if (task.source === "habit") {
-      this.dismissHabitTask(task);
-    }
-    this.state.tasks = this.state.tasks.filter((item) => item.id !== taskId);
-    await this.savePluginData();
-
-    try {
-      await this.deleteTaskFromDailyNote(task);
-    } catch (error) {
-      notice(`已删除本地任务，但同步日记失败: ${error.message}`);
-    }
-
-    this.render();
+    return this.runTaskAction(taskId, () => {}, "已从日记删除任务。", true);
   }
 
   async startPomodoro(taskId) {
-    if (this.state.activePomodoro) {
-      notice("已经有一个进行中的番茄。");
-      return;
+    if (this.state.activePomodoro) { notice("已经有一个进行中的番茄。"); return false; }
+    return this.runTaskAction(taskId, (task, runtime) => {
+      if (task.status !== "pending") throw new Error("文件中的任务已结束，请刷新列表。");
+      if (runtime.activePomodoro) throw new Error("日记中已有进行中的番茄，请刷新列表。");
+      runtime.activePomodoro = { id: createId(), taskId: task.id, startedAt: Date.now(), pausedAt: null, pausedMs: 0, isPaused: false };
+    });
+  }
+
+  async updateActiveSession(update) {
+    const active = this.state.activePomodoro;
+    if (!active) return false;
+    try {
+      await this.mutateDailyNote(active.date, (content) => {
+        const runtime = parseDailyRuntime(content);
+        if (runtime.activePomodoro?.id !== active.id) throw new Error("文件中的计时状态已改变，请刷新后操作。");
+        return update(content, runtime, active.date);
+      });
+      return true;
+    } catch (error) {
+      notice(`计时操作未保存：${error.message}`);
+      return false;
     }
-
-    const task = this.findTask(taskId);
-    if (!task || task.status !== "pending") {
-      return;
-    }
-
-    this.state.activePomodoro = {
-      id: createId(),
-      taskId: task.id,
-      startedAt: Date.now(),
-      pausedAt: null,
-      pausedMs: 0,
-      isPaused: false,
-    };
-
-    await this.savePluginData();
-    this.render();
   }
 
   async pausePomodoro() {
-    const active = this.state.activePomodoro;
-    if (!active || active.isPaused) {
-      return;
-    }
-    active.isPaused = true;
-    active.pausedAt = Date.now();
-    await this.savePluginData();
-    this.render();
+    return this.updateActiveSession((content, runtime) => {
+      const active = runtime.activePomodoro;
+      if (!active.isPaused) { active.isPaused = true; active.pausedAt = Date.now(); }
+      return replaceDailyRuntime(content, runtime);
+    });
   }
 
   async resumePomodoro() {
-    const active = this.state.activePomodoro;
-    if (!active || !active.isPaused) {
-      return;
-    }
-    active.pausedMs += Date.now() - (active.pausedAt || Date.now());
-    active.pausedAt = null;
-    active.isPaused = false;
-    await this.savePluginData();
-    this.render();
+    return this.updateActiveSession((content, runtime) => {
+      const active = runtime.activePomodoro;
+      if (active.isPaused) {
+        active.pausedMs += Date.now() - (active.pausedAt || Date.now());
+        active.pausedAt = null;
+        active.isPaused = false;
+      }
+      return replaceDailyRuntime(content, runtime);
+    });
   }
 
   async stopPomodoro(shouldSave) {
-    const active = this.state.activePomodoro;
-    if (!active) {
-      return;
-    }
-
-    const task = this.findTask(active.taskId);
-    if (shouldSave && task) {
-      const minutes = Math.max(1, Math.round(getActiveElapsedMs(active) / 60000));
-      task.pomodoros = normalizePomodoros([
-        ...(task.pomodoros || []),
-        {
-          id: active.id,
-          startedAt: new Date(active.startedAt).toISOString(),
-          endedAt: new Date().toISOString(),
-          minutes,
-        },
-      ]);
-      notice(`已记录一个番茄: ${formatMinutes(minutes)}`);
-      try {
-        await this.writeTaskToDailyNote(task);
-      } catch (error) {
-        notice(`番茄已保存，但同步日记失败: ${error.message}`);
+    const saved = await this.updateActiveSession((content, runtime, date) => {
+      let next = content;
+      if (shouldSave) {
+        const tasks = parseDailyNoteTasks(content, date);
+        const task = tasks.find((item) => item.id === runtime.activePomodoro.taskId);
+        if (!task) throw new Error("任务已从文件删除，无法追加番茄记录。");
+        appendActiveSession(task, runtime.activePomodoro);
+        if (task.status === "completed") task.actualMinutes = getTaskRecordedMinutes(task);
+        next = replaceDailyNoteTaskBlock(content, tasks, [], date);
       }
-    }
-
-    this.state.activePomodoro = null;
-    await this.savePluginData();
-    this.render();
+      runtime.activePomodoro = null;
+      return replaceDailyRuntime(next, runtime);
+    });
+    if (saved && shouldSave) notice("番茄记录已保存到日记。");
+    return saved;
   }
 
   async refreshToday(silent = false) {
-    await this.reloadTodayTasksFromDailyNote(todayKey());
-    await this.importHabitTasks({
-      silent: true,
-      includeDismissed: false,
-    });
-    this.render();
-    if (!silent) {
-      notice("已刷新今日任务。");
-    }
-  }
-
-  async reloadTodayTasksFromDailyNote(date) {
-    const file = this.findDailyNoteFile(date);
-    const content = file ? await this.app.vault.cachedRead(file) : "";
-    const records = file ? parseDailyNoteTasks(content, date) : [];
-
-    if (file) {
-      const cleanedContent = cleanDailyNoteTaskMarkers(content);
-      if (cleanedContent !== content) {
-        await this.app.vault.modify(file, cleanedContent);
+    try {
+      await this.queueFileOperation(() => this.reloadFileState());
+      for (const [key, draft] of this.diaryDrafts || []) {
+        if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
       }
+      this.render();
+      if (!silent) notice("已从笔记文件刷新全部记录。");
+    } catch (error) {
+      this.render();
+      notice(`读取笔记失败：${error.message}`);
     }
-
-    const nextTodayTasks = dedupeTasks(records.map((record) => normalizeTask(record)));
-    const otherTasks = this.state.tasks.filter((task) => task.date !== date);
-    const nextTasks = dedupeTasks([...otherTasks, ...nextTodayTasks]);
-
-    if (JSON.stringify(nextTasks) !== JSON.stringify(this.state.tasks)) {
-      this.state.tasks = nextTasks;
-      await this.savePluginData();
-    }
-
-    return nextTodayTasks.length;
   }
 
   async importHabitTasks(options = {}) {
     const silent = typeof options === "boolean" ? options : Boolean(options.silent);
     const includeDismissed = typeof options === "boolean" ? false : Boolean(options.includeDismissed);
-    const habitPath = normalizeFileInput(this.settings.habitFile);
-    if (!habitPath) {
-      return 0;
-    }
-
-    const file = this.app.vault.getAbstractFileByPath(habitPath);
-    if (!file || typeof file.path !== "string") {
-      if (!silent) {
-        notice("没有找到习惯文件。");
-      }
-      return 0;
-    }
-
-    const markdown = await this.app.vault.cachedRead(file);
-    const titles = parseHabitTitles(markdown);
-    if (titles.length === 0) {
-      if (!silent) {
-        notice("习惯文件里没有可导入的行。");
-      }
-      return 0;
-    }
-
-    const existing = new Set(this.getTodayTasks().map((task) => normalizeTitleKey(task.title)));
-    const dismissed = this.getDismissedHabitTaskKeys(todayKey());
-    const nextTitles = titles.filter((title) => {
-      const key = normalizeTitleKey(title);
-      return !existing.has(key) && (includeDismissed || !dismissed.has(key));
-    });
-    if (nextTitles.length === 0) {
-      return 0;
-    }
-
-    const now = new Date().toISOString();
-    const tasks = nextTitles.map((title) => normalizeTask({
-      id: createId(),
-      uid: createId(),
-      title,
-      date: todayKey(),
-      status: "pending",
-      source: "habit",
-      sourceFile: habitPath,
-      createdAt: now,
-      completedAt: "",
-      abandonedAt: "",
-      actualMinutes: 0,
-      summary: "",
-      pomodoros: [],
-      manualEntries: [],
-    }));
-
-    nextTitles.forEach((title) => this.undismissHabitTask(todayKey(), title));
-    this.state.tasks.unshift(...tasks);
-    await this.savePluginData();
-
     try {
-      await this.syncTasksToDailyNote(tasks);
+      const habitPath = normalizeFileInput(this.settings.habitFile);
+      if (!habitPath) return 0;
+      const file = this.app.vault.getAbstractFileByPath(habitPath);
+      if (!file) throw new Error("没有找到习惯文件。");
+      const titles = parseHabitTitles(await this.app.vault.read(file));
+      const date = todayKey();
+      const tasks = titles.map((title) => normalizeTask({ title, date, source: "habit", sourceFile: habitPath }));
+      const count = await this.addTaskRecordsToFile(date, tasks, includeDismissed);
+      if (!silent) notice(count ? `已导入 ${count} 个习惯任务并写入日记` : "没有需要导入的习惯任务。");
+      return count;
     } catch (error) {
-      if (!silent) {
-        notice(`习惯任务已导入，但同步日记失败: ${error.message}`);
-      }
-    }
-
-    if (!silent) {
-      notice(`已导入 ${tasks.length} 个习惯任务`);
-    }
-    return tasks.length;
-  }
-
-  async syncTasksToDailyNote(tasks) {
-    const dates = [...new Set((Array.isArray(tasks) ? tasks : []).map((task) => task.date).filter(Boolean))];
-    for (const date of dates) {
-      await this.syncTasksForDateToDailyNote(date);
-    }
-  }
-
-  async writeTaskToDailyNote(task) {
-    await this.syncTasksForDateToDailyNote(task.date);
-  }
-
-  async syncTasksForDateToDailyNote(date, removedTasks = []) {
-    if (!this.settings.syncToDailyNote) {
-      return;
-    }
-
-    const file = await this.ensureDailyNoteFile(date);
-    if (!file) {
-      throw new Error("没有找到当天日记文件");
-    }
-    const tasks = sortTasks(this.state.tasks.filter((item) => item.date === date));
-
-    await this.app.vault.process(file, (content) => {
-      return replaceDailyNoteTaskBlock(content, tasks, removedTasks, date);
-    });
-
-    this.lastDailyNoteSyncAt = Date.now();
-  }
-
-  async deleteTaskFromDailyNote(task) {
-    await this.syncTasksForDateToDailyNote(task.date, [task]);
-  }
-
-  async syncFromDailyNote(date) {
-    const file = this.findDailyNoteFile(date);
-    if (!file) {
+      notice(`习惯任务导入失败：${error.message}`);
       return 0;
     }
+  }
 
-    const content = await this.app.vault.cachedRead(file);
-    const records = parseDailyNoteTasks(content, date);
-    if (records.length === 0) {
-      return 0;
-    }
-
-    const existingByUid = new Map(this.state.tasks.map((task) => [task.uid, task]));
-    const existingByIdentity = new Map(this.state.tasks.map((task) => [taskIdentityKey(task.date, task.title), task]));
-    let changed = false;
-
-    records.forEach((record) => {
-      const existing = existingByUid.get(record.uid) || existingByIdentity.get(taskIdentityKey(record.date, record.title));
-      if (!existing) {
-        this.state.tasks.unshift(normalizeTask(record));
-        changed = true;
-        return;
-      }
-
-      const next = normalizeTask({
-        ...existing,
-        id: existing.id || record.id,
-        uid: record.uid || existing.uid,
-        title: record.title || existing.title,
-        date: record.date || existing.date,
-        status: record.status || existing.status,
-        actualMinutes: record.actualMinutes > 0 ? record.actualMinutes : existing.actualMinutes,
-        summary: record.summary || existing.summary,
-        source: record.source || existing.source,
-        sourceFile: record.sourceFile || existing.sourceFile,
-        createdAt: record.createdAt || existing.createdAt,
-        completedAt: record.completedAt || existing.completedAt,
-        abandonedAt: record.abandonedAt || existing.abandonedAt,
-        pomodoros: pickBetterPomodoroHistory(record.pomodoros, existing.pomodoros),
-        manualEntries: pickBetterManualHistory(record.manualEntries, existing.manualEntries),
+  async addTaskRecordsToFile(date, additions, includeDismissed = true) {
+    let count = 0;
+    await this.mutateDailyNote(date, (content) => {
+      const tasks = parseDailyNoteTasks(content, date);
+      const existing = new Set(tasks.map((task) => normalizeTitleKey(task.title)));
+      const runtime = parseDailyRuntime(content);
+      const added = additions.filter((task) => {
+        const key = normalizeTitleKey(task.title);
+        if (existing.has(key) || (!includeDismissed && runtime.dismissedHabitTasks.includes(key))) return false;
+        existing.add(key);
+        return true;
       });
-
-      if (taskSignature(existing) !== taskSignature(next)) {
-        Object.assign(existing, next);
-        changed = true;
-      }
-    });
-
-    const deduped = dedupeTasks(this.state.tasks);
-    if (deduped.length !== this.state.tasks.length) {
-      this.state.tasks = deduped;
-      changed = true;
-    }
-
-    if (changed) {
-      await this.savePluginData();
-    }
-
-    return records.length;
-  }
-
-  getDismissedHabitTaskKeys(date) {
-    return new Set(this.state.dismissedHabitTasks?.[date] || []);
-  }
-
-  dismissHabitTask(task) {
-    const date = String(task?.date || todayKey());
-    const key = normalizeTitleKey(task?.title || "");
-    if (!key) {
-      return;
-    }
-    const current = this.getDismissedHabitTaskKeys(date);
-    current.add(key);
-    this.state.dismissedHabitTasks[date] = Array.from(current).sort();
-  }
-
-  undismissHabitTask(date, title) {
-    const key = normalizeTitleKey(title);
-    if (!key) {
-      return;
-    }
-    const current = this.getDismissedHabitTaskKeys(date);
-    if (!current.has(key)) {
-      return;
-    }
-    current.delete(key);
-    if (current.size === 0) {
-      delete this.state.dismissedHabitTasks[date];
-      return;
-    }
-    this.state.dismissedHabitTasks[date] = Array.from(current).sort();
+      count = added.length;
+      runtime.dismissedHabitTasks = runtime.dismissedHabitTasks.filter((key) => !added.some((task) => normalizeTitleKey(task.title) === key));
+      return replaceDailyRuntime(replaceDailyNoteTaskBlock(content, [...tasks, ...added], [], date), runtime);
+    }, true);
+    return count;
   }
 
   findDailyNoteFile(date) {
@@ -1957,7 +1840,7 @@ function parseHabitTitles(markdown) {
 }
 
 function parseDailyNoteTasks(markdown, date) {
-  const lines = unwrapTaskCalloutLines(markdown);
+  const lines = maskNonTaskLines(unwrapTaskCalloutLines(markdown));
   const records = [];
   for (let index = 0; index < lines.length; index += 1) {
     const record = parseDailyNoteTaskLine(lines[index], date);
@@ -1978,11 +1861,20 @@ function parseDailyNoteTasks(markdown, date) {
       }
       nextIndex += 1;
     }
-    if (detailPomodoros.length > 0) {
+    const metadata = parseTaskMetadata(lines[index]);
+    const exactDetails = Array.isArray(metadata?.detailDisplay)
+      && JSON.stringify(metadata.detailDisplay) === JSON.stringify(lines.slice(index + 1, nextIndex));
+    // Exact timestamps/IDs live in the file; visible edits or deletion override old metadata.
+    if (exactDetails) {
+      record.pomodoros = normalizePomodoros(metadata.pomodoros);
+      record.manualEntries = normalizeManualEntries(metadata.manualEntries);
+    } else if (Array.isArray(metadata?.detailDisplay) || nextIndex > index + 1) {
       record.pomodoros = normalizePomodoros(detailPomodoros);
-    }
-    if (detailManualEntries.length > 0) {
       record.manualEntries = normalizeManualEntries(detailManualEntries);
+    }
+    if (!exactDetails) {
+      record.pomodoros.forEach((item, i) => { item.id = buildStableTaskUid(record.date, `${record.uid}:pomodoro:${i}:${item.minutes}:${item.endedAt}`); });
+      record.manualEntries.forEach((item, i) => { item.id = buildStableTaskUid(record.date, `${record.uid}:manual:${i}:${item.minutes}:${item.recordedAt}:${item.note}`); });
     }
     if ((record.actualMinutes || 0) <= 0 && record.status === "completed") {
       record.actualMinutes = getTaskRecordedMinutes(record);
@@ -1997,36 +1889,40 @@ function parseDailyNoteTaskLine(line, date) {
   if (isTaskRecordDetailLine(line)) {
     return null;
   }
-  const metadata = parseTaskMetadata(line);
   if (!isTimeListTaskLine(line)) {
     return null;
   }
+  const metadata = parseTaskMetadata(line);
   const title = cleanTaskText(stripTaskMetadata(line));
   if (!title) {
     return null;
   }
 
-  const normalizedDate = metadata?.date || date || todayKey();
-  const stableUid = buildStableTaskUid(normalizedDate, title);
-  const visiblePomodoroMinutes = parseVisiblePomodoroMinutes(line);
-  const visibleManualMinutes = parseVisibleManualMinutes(line);
-  const visiblePomodoros = normalizePomodoros(metadata?.pomodoros);
-  const visibleManualEntries = normalizeManualEntries(metadata?.manualEntries);
+  const normalizedDate = date || metadata?.date || todayKey();
+  const stableUid = metadata?.uid || buildStableTaskUid(normalizedDate, title);
+  const visible = stripTaskMetadata(line);
+  const visiblePomodoroMinutes = parseVisiblePomodoroMinutes(visible);
+  const visibleManualMinutes = parseVisibleManualMinutes(visible);
+  const visiblePomodoros = Array.isArray(metadata?.detailDisplay) ? [] : normalizePomodoros(metadata?.pomodoros);
+  const visibleManualEntries = Array.isArray(metadata?.detailDisplay) ? [] : normalizeManualEntries(metadata?.manualEntries);
   const fallbackTimestamp = new Date(`${normalizedDate}T12:00:00`).toISOString();
+  const visibleSummary = parseVisibleSummary(visible);
+  const summary = metadata?.summary && visibleSummary === String(metadata.summary).replace(/\s+/g, " ").trim()
+    ? String(metadata.summary) : visibleSummary;
 
   return normalizeTask({
     id: stableUid,
     uid: stableUid,
     title,
     date: normalizedDate,
-    status: metadata?.status || inferStatusFromLine(line),
+    status: inferStatusFromLine(visible),
     source: metadata?.source || "",
     sourceFile: metadata?.sourceFile || "",
-    createdAt: metadata?.createdAt || new Date().toISOString(),
+    createdAt: metadata?.createdAt || fallbackTimestamp,
     completedAt: metadata?.completedAt || "",
     abandonedAt: metadata?.abandonedAt || "",
-    actualMinutes: Number(metadata?.actualMinutes) || parseVisibleActualMinutes(line),
-    summary: String(metadata?.summary || parseVisibleSummary(line) || "").trim(),
+    actualMinutes: parseVisibleActualMinutes(visible),
+    summary: String(summary || "").trim(),
     pomodoros: visiblePomodoros.length > 0
       ? visiblePomodoros
       : visiblePomodoroMinutes > 0
@@ -2065,7 +1961,9 @@ function renderDailyNoteLine(task) {
     parts.push(`📝${task.summary.replace(/\s+/g, " ").trim()}`);
   }
 
-  return parts.join(" ").trim();
+  const visible = parts.join(" ").trim();
+  const metadata = { ...normalizeTask(task), detailDisplay: renderTaskDetailLines(task) };
+  return `${visible} <!-- time-list:${encodeNoteMetadata(metadata)} -->`;
 }
 
 function renderTaskDetailLines(task) {
@@ -2085,7 +1983,7 @@ function renderTaskDetailLines(task) {
       parts.push(recordedAt);
     }
     if (item.note && item.note !== "从日记恢复") {
-      parts.push(item.note);
+      parts.push(item.note.replace(/\s+/g, " ").trim());
     }
     lines.push(`  - ✍ ${parts.join(" · ")}`);
   });
@@ -2107,8 +2005,7 @@ function parseTaskMetadata(line) {
   try {
     return JSON.parse(raw);
   } catch (error) {
-    console.error("[daily-time-list] 元数据解析失败", error);
-    return null;
+    throw new Error(`任务记录中的 time-list 信息无法解析：${error.message}`);
   }
 }
 
@@ -2182,8 +2079,9 @@ function replaceDailyNoteTaskBlock(content, tasks, removedTasks = [], date = "")
 }
 
 function removeManagedTaskBlock(lines) {
+  const eligible = maskNonTaskLines(lines);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (!isTaskCalloutHeader(lines[index])) {
+    if (!isTaskCalloutHeader(eligible[index])) {
       continue;
     }
     let calloutEnd = index + 1;
@@ -2229,8 +2127,9 @@ function unwrapTaskCalloutLines(markdown) {
 
 function removeExistingTaskRecords(lines, tasks) {
   const titles = new Set((Array.isArray(tasks) ? tasks : []).map((task) => normalizeTitleKey(task?.title)).filter(Boolean));
+  const eligible = maskNonTaskLines(lines);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (!isTimeListTaskLine(lines[index])) {
+    if (!isTimeListTaskLine(eligible[index])) {
       continue;
     }
     const title = normalizeTitleKey(cleanTaskText(stripTaskMetadata(lines[index])));
@@ -2242,18 +2141,22 @@ function removeExistingTaskRecords(lines, tasks) {
   }
 }
 
-function removeTaskMetadataMarkers(lines) {
-  for (let index = 0; index < lines.length; index += 1) {
-    if (isTimeListTaskLine(lines[index]) && parseTaskMetadata(lines[index])) {
-      lines[index] = stripTaskMetadata(lines[index]);
+function maskNonTaskLines(lines) {
+  let frontmatter = lines[0]?.trim() === "---";
+  let fence = "";
+  return lines.map((line, index) => {
+    if (frontmatter) {
+      if (index > 0 && /^(?:---|\.\.\.)\s*$/.test(line)) frontmatter = false;
+      return "";
     }
-  }
-}
-
-function cleanDailyNoteTaskMarkers(content) {
-  const lines = normalizeLineBreaks(content).split("\n");
-  removeTaskMetadataMarkers(lines);
-  return lines.join("\n");
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = "";
+      return "";
+    }
+    if (marker) { fence = marker; return ""; }
+    return line;
+  });
 }
 
 function appendTaskRecord(lines, nextLines) {
@@ -3102,6 +3005,90 @@ function summarizeTaskMinutesByTitle(tasks) {
   return result;
 }
 
+function encodeNoteMetadata(value) {
+  return JSON.stringify(value).replace(/--/g, "\\u002d\\u002d").replace(/</g, "\\u003c");
+}
+
+function parseDailyRuntime(content) {
+  const match = /^<!-- time-list-runtime:([^\r\n]*) -->$/m.exec(String(content || ""));
+  if (!match) return { activePomodoro: null, dismissedHabitTasks: [] };
+  let value;
+  try { value = JSON.parse(match[1]); } catch { throw new Error("日记中的计时信息无法解析，请检查 time-list-runtime 记录。"); }
+  return {
+    activePomodoro: normalizeActivePomodoro(value?.activePomodoro),
+    dismissedHabitTasks: Array.isArray(value?.dismissedHabitTasks)
+      ? [...new Set(value.dismissedHabitTasks.map((title) => normalizeTitleKey(title)).filter(Boolean))] : [],
+  };
+}
+
+function replaceDailyRuntime(content, runtime) {
+  const pattern = /^<!-- time-list-runtime:[^\r\n]* -->/m;
+  const line = `<!-- time-list-runtime:${encodeNoteMetadata(runtime)} -->`;
+  if (pattern.test(content)) return content.replace(pattern, () => line);
+  if (!runtime.activePomodoro && !runtime.dismissedHabitTasks.length) return content;
+  return `${content.replace(/\s*$/, "")}\n\n${line}\n`;
+}
+
+function appendActiveSession(task, active) {
+  if (task.pomodoros.some((item) => item.id === active.id)) return;
+  task.pomodoros.push({
+    id: active.id,
+    startedAt: new Date(active.startedAt).toISOString(),
+    endedAt: new Date().toISOString(),
+    minutes: Math.max(1, Math.round(getActiveElapsedMs(active) / 60000)),
+  });
+}
+
+function replaceLifeRecordBlock(content, record, date) {
+  const block = buildLifeRecordBlock(record, date);
+  const pattern = new RegExp(`^> \\[!${escapeRegExp(LIFE_CALLOUT_TYPE)}\\] 生活打卡 · ${escapeRegExp(date)}[^\\S\\r\\n]*(?:\\r?\\n>[^\\r\\n]*)*`, "m");
+  if (pattern.test(content)) return content.replace(pattern, () => block);
+  return `${content.replace(/\s*$/, "")}\n\n${block}\n`;
+}
+
+function buildLegacyRecoveryNote(state) {
+  const lines = [
+    "# Daily Time List 旧数据恢复备份", "",
+    "这是改为文件存储前的插件数据备份，不参与任务或统计。当前日记文件为准；如有仅保存在旧插件里的记录，可核对后手动恢复。", "",
+  ];
+  const tasks = (Array.isArray(state.tasks) ? state.tasks : []).map((task) => normalizeTask(task));
+  const life = normalizeLifeRecords(state.lifeRecords);
+  const dates = [...new Set([...tasks.map((task) => task.date), ...Object.keys(life)])].sort();
+  for (const date of dates) {
+    lines.push(`## ${date}`, "");
+    const datedTasks = tasks.filter((task) => task.date === date);
+    if (datedTasks.length) lines.push(replaceDailyNoteTaskBlock("", datedTasks, [], date), "");
+    if (life[date]) lines.push(buildLifeRecordBlock(life[date], date), "");
+  }
+  const raw = JSON.stringify(state, null, 2);
+  const fence = "`".repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), (match) => match[0].length + 1)));
+  lines.push("## 完整原始数据（含未结束计时与旧设置状态）", "", `${fence}json`, raw, fence, "");
+  return lines.join("\n");
+}
+
+function diaryRecordBlockPattern(date) {
+  return new RegExp(`^> \\[!${escapeRegExp(DIARY_CALLOUT_TYPE)}\\] 日记 · ${escapeRegExp(date)}[\\t ]*(?:\\r?\\n>[^\\r\\n]*)*`, "m");
+}
+
+function parseDiaryRecordBlock(markdown, date) {
+  const block = diaryRecordBlockPattern(date).exec(String(markdown || ""))?.[0];
+  if (!block) return "";
+  return block.split(/\r?\n/).slice(1).map((line) => line.replace(/^> ?/, "")).join("\n");
+}
+
+function replaceDiaryRecordBlock(markdown, text, date) {
+  const current = String(markdown || "");
+  const block = [
+    `> [!${DIARY_CALLOUT_TYPE}] 日记 · ${date}`,
+    ...String(text || "").split(/\r?\n/).map((line) => `> ${line}`),
+  ].join(current.includes("\r\n") ? "\r\n" : "\n");
+  const pattern = diaryRecordBlockPattern(date);
+  if (pattern.test(current)) return current.replace(pattern, () => block);
+  const newline = current.includes("\r\n") ? "\r\n" : "\n";
+  const separator = !current || current.endsWith(`${newline}${newline}`) ? "" : current.endsWith(newline) ? newline : `${newline}${newline}`;
+  return `${current}${separator}${block}${newline}`;
+}
+
 function normalizeLifeRecords(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return {};
@@ -3125,6 +3112,11 @@ function normalizeLifeRecord(record = {}) {
     sleepTime: normalizeLifeTime(record?.sleepTime),
     energy: ["low", "medium", "high"].includes(record?.energy) ? record.energy : "",
     mood: ["low", "medium", "high"].includes(record?.mood) ? record.mood : "",
+    exercise: {
+      type: String(record?.exercise?.type || "").replace(/[\r\n]+/g, " ").trim(),
+      minutes: Number.isFinite(Number(record?.exercise?.minutes)) ? Math.max(0, Math.min(1440, Math.round(Number(record.exercise.minutes)))) : 0,
+      note: String(record?.exercise?.note || "").replace(/[\r\n]+/g, " ").trim(),
+    },
     meals: Object.fromEntries(LIFE_MEALS.map(([key]) => {
       const meal = meals[key] || {};
       return [key, {
@@ -3142,7 +3134,7 @@ function normalizeLifeTime(value) {
 
 function hasLifeRecord(record) {
   const normalized = normalizeLifeRecord(record);
-  return Boolean(normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.mood || LIFE_MEALS.some(([key]) => {
+  return Boolean(normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.mood || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
     const meal = normalized.meals[key];
     return meal.source || meal.quality;
   }));
@@ -3180,6 +3172,9 @@ function buildLifeRecordBlock(record, date) {
       lines.push(`> ${label}：${lifeMealSourceText(meal.source)}${meal.quality ? `（${lifeMealQualityText(meal.quality)}）` : ""}`);
     }
   });
+  if (normalized.exercise.type) lines.push(`> 运动项目：${normalized.exercise.type}`);
+  if (normalized.exercise.minutes) lines.push(`> 运动时长：${normalized.exercise.minutes} 分钟`);
+  if (normalized.exercise.note) lines.push(`> 运动备注：${normalized.exercise.note}`);
   return lines.join("\n");
 }
 
@@ -3189,8 +3184,9 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
   if (!match) {
     return null;
   }
-  const content = match[1] || "";
+  const content = match[expectedDate ? 1 : 2] || "";
   const valueOf = (label) => new RegExp(`${label}：([^·\\r\\n]+)`).exec(content)?.[1]?.trim() || "";
+  const exerciseValueOf = (label) => new RegExp(`^> ${label}：([^\\r\\n]*)`, "m").exec(content)?.[1]?.trim() || "";
   const meals = {};
   LIFE_MEALS.forEach(([key, label]) => {
     const value = valueOf(label);
@@ -3204,6 +3200,11 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     sleepTime: valueOf("昨晚入睡"),
     energy: { 低: "low", 中: "medium", 高: "high" }[valueOf("精力")] || "",
     mood: { 差: "low", 普通: "medium", 好: "high" }[valueOf("心情")] || "",
+    exercise: {
+      type: exerciseValueOf("运动项目"),
+      minutes: Number(exerciseValueOf("运动时长").replace(/\s*分钟$/, "")),
+      note: exerciseValueOf("运动备注"),
+    },
     meals,
   });
 }
@@ -3295,6 +3296,8 @@ function buildLifeSummary(records, month = "") {
   const trackedMealQualities = mealQualityCounts.balanced + mealQualityCounts.heavy + mealQualityCounts.quick;
   return {
     recordDays: visibleRecords.length,
+    exerciseDays: visibleRecords.filter((record) => record.exercise.minutes > 0).length,
+    exerciseMinutes: visibleRecords.reduce((sum, record) => sum + record.exercise.minutes, 0),
     sleepRecordDays,
     averageSleepMinutes: sleepMinutes.length ? Math.round(sleepMinutes.reduce((sum, value) => sum + value, 0) / sleepMinutes.length) : 0,
     shortestSleepMinutes: sleepMinutes.length ? Math.min(...sleepMinutes) : 0,

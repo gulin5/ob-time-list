@@ -253,10 +253,34 @@
 }
 
 .time-list-life-checkin,
-.time-list-life-month {
+.time-list-life-month,
+.time-list-diary-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.time-list-diary-editor {
+  width: 100%;
+  min-height: 360px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 12px;
+  line-height: 1.7;
+  color: var(--text-normal);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.time-list-diary-card .time-list-diary-toolbar {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 6px;
+}
+
+.time-list-diary-card input[type="date"] {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
 }
 
 .time-list-metrics--life {
