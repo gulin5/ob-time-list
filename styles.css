@@ -1134,6 +1134,46 @@
   min-height: 88px;
 }
 
+.is-mobile .modal.time-list-input-modal {
+  position: fixed;
+  top: calc(var(--time-list-visible-top, 0px) + 8px);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 16px);
+  max-width: 560px;
+  height: auto;
+  min-height: 0;
+  max-height: calc(var(--time-list-visible-height, 100dvh) - 16px);
+  margin: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.is-mobile .time-list-input-modal .modal-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.is-mobile .time-list-input-modal .time-list-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.is-mobile .time-list-input-modal .time-list-modal-actions {
+  flex: 0 0 auto;
+  margin-top: 10px;
+  padding: 8px 0;
+  background: var(--modal-background, var(--background-primary));
+}
+
 @media (max-width: 900px) {
   .time-list-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));

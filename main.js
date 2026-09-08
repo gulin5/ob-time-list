@@ -146,10 +146,11 @@ class TaskTextModal extends Modal {
       this.close();
     });
 
-    window.setTimeout(() => textarea.focus(), 0);
+    this.cleanupInputLayout = setupInputModalLayout(contentEl, textarea);
   }
 
   onClose() {
+    this.cleanupInputLayout?.();
     this.contentEl.empty();
   }
 }
@@ -191,10 +192,11 @@ class AppendTimeModal extends Modal {
       this.close();
     });
 
-    window.setTimeout(() => minutesInput.focus(), 0);
+    this.cleanupInputLayout = setupInputModalLayout(contentEl, minutesInput);
   }
 
   onClose() {
+    this.cleanupInputLayout?.();
     this.contentEl.empty();
   }
 }
@@ -234,12 +236,41 @@ class FinishTaskModal extends Modal {
       this.close();
     });
 
-    window.setTimeout(() => summaryInput.focus(), 0);
+    this.cleanupInputLayout = setupInputModalLayout(contentEl, summaryInput);
   }
 
   onClose() {
+    this.cleanupInputLayout?.();
     this.contentEl.empty();
   }
+}
+
+function setupInputModalLayout(contentEl, initialInput) {
+  const modal = contentEl.closest(".modal");
+  const doc = contentEl.ownerDocument;
+  const win = doc.defaultView;
+  const viewport = win.visualViewport;
+  modal?.classList.add("time-list-input-modal");
+  const fields = Array.from(contentEl.children).filter((child) => !child.classList.contains("time-list-modal-actions"));
+  const body = contentEl.createDiv({ cls: "time-list-modal-body" });
+  contentEl.insertBefore(body, contentEl.firstChild);
+  fields.forEach((field) => body.appendChild(field));
+  const update = () => {
+    modal?.style.setProperty("--time-list-visible-height", `${viewport?.height || win.innerHeight}px`);
+    modal?.style.setProperty("--time-list-visible-top", `${viewport?.offsetTop || 0}px`);
+  };
+  update();
+  viewport?.addEventListener("resize", update);
+  viewport?.addEventListener("scroll", update);
+  win.addEventListener("resize", update);
+  const focusHandle = win.setTimeout(() => initialInput.focus(), 0);
+  return () => {
+    win.clearTimeout(focusHandle);
+    viewport?.removeEventListener("resize", update);
+    viewport?.removeEventListener("scroll", update);
+    win.removeEventListener("resize", update);
+    if (contentEl.contains(doc.activeElement)) doc.activeElement.blur();
+  };
 }
 
 class DailyTimeListPlugin extends Plugin {
