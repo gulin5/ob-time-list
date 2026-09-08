@@ -8,7 +8,7 @@ const notices = [];
 const context = {
   module: { exports: {} }, console,
   window: { setTimeout, clearTimeout, setInterval, clearInterval },
-  require: () => ({
+  require: (name) => name !== "obsidian" ? require(name) : ({
     Plugin: class {}, ItemView: class {}, Modal: class {}, PluginSettingTab: class {},
     Notice: class { constructor(text) { notices.push(text); } },
     normalizePath: (value) => value.replace(/\\/g, "/"), setIcon: () => {},
@@ -47,7 +47,7 @@ function setup(initial = {}, initialStored = { settings: { dailyFolder: "Daily" 
     process: async (file, update) => { files.set(file.path, update(files.get(file.path))); },
     on: (name, callback) => { events.set(name, callback); return {}; },
   }, workspace: { onLayoutReady: () => {} } };
-  plugin.registerView = plugin.addSettingTab = plugin.addRibbonIcon = plugin.addCommand = plugin.registerEvent = () => {};
+  plugin.registerView = plugin.registerEditorExtension = plugin.addSettingTab = plugin.addRibbonIcon = plugin.addCommand = plugin.registerEvent = () => {};
   return { plugin, files, events, asFile, stored: () => stored };
 }
 

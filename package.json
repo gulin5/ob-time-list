@@ -19,6 +19,8 @@
   "author": "xiaowu",
   "license": "ISC",
   "type": "commonjs",
-  "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {
+    "@codemirror/state": "^6.7.4",
+    "@codemirror/view": "^6.43.11"
+  }
 }

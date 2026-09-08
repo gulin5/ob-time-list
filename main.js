@@ -9,6 +9,7 @@ const {
   Setting,
   normalizePath,
   setIcon,
+  editorLivePreviewField,
 } = require("obsidian");
 
 const VIEW_TYPE_TIME_LIST = "time-list-view";
@@ -295,6 +296,7 @@ class DailyTimeListPlugin extends Plugin {
     try { await this.reloadFileState(); } catch (error) { notice(`读取笔记失败：${error.message}`); }
 
     this.registerView(VIEW_TYPE_TIME_LIST, (leaf) => new TimeListView(leaf, this));
+    this.registerEditorExtension(createTaskMetadataEditorExtension());
     this.addSettingTab(new TimeListSettingTab(this.app, this));
 
     this.addRibbonIcon("clock", "Daily Time List", () => this.activateView());
@@ -2019,6 +2021,68 @@ function renderTaskDetailLines(task) {
     lines.push(`  - ✍ ${parts.join(" · ")}`);
   });
   return lines;
+}
+
+function getTaskMetadataEditorRanges(markdown) {
+  const lines = String(markdown).split("\n");
+  let insideTaskCallout = false;
+  const taskLines = maskNonTaskLines(lines).map((line) => {
+    if (isTaskCalloutHeader(line)) {
+      insideTaskCallout = true;
+      return "";
+    }
+    if (insideTaskCallout && /^>/.test(line)) return line.replace(/^>\s?/, "");
+    insideTaskCallout = false;
+    return line;
+  });
+  const eligible = maskNonTaskLines(taskLines);
+  const ranges = [];
+  let offset = 0;
+  lines.forEach((line, index) => {
+    if (isTimeListTaskLine(eligible[index])) {
+      const match = /[ \t]*<!--\s*time-list:([^\r\n]*?)\s*-->[ \t]*$/.exec(line);
+      if (match) {
+        try {
+          const metadata = parseTaskMetadata(match[0]);
+          // Leave damaged records visible so they can be repaired in the file.
+          if (typeof metadata?.uid === "string" && metadata.uid) {
+            ranges.push({ from: offset + match.index, to: offset + match.index + match[0].length });
+          }
+        } catch { /* Invalid metadata must remain visible. */ }
+      }
+    } else if (/^<!-- time-list-runtime:/.test(eligible[index])) {
+      try {
+        parseDailyRuntime(line);
+        if (/^<!-- time-list-runtime:[^\r\n]* -->$/.test(line)) {
+          ranges.push({ from: offset, to: offset + line.length });
+        }
+      } catch { /* Invalid runtime data must remain visible. */ }
+    }
+    offset += line.length + 1;
+  });
+  return ranges;
+}
+
+function createTaskMetadataEditorExtension() {
+  // Obsidian provides these modules on both desktop and mobile.
+  const { StateField } = require("@codemirror/state");
+  const { Decoration, EditorView } = require("@codemirror/view");
+  const isLivePreview = (state) => Boolean(state.field(editorLivePreviewField, false));
+  const build = (state) => isLivePreview(state)
+    ? Decoration.set(getTaskMetadataEditorRanges(state.doc.toString())
+      .map(({ from, to }) => Decoration.replace({ inclusive: false }).range(from, to)))
+    : Decoration.none;
+  return StateField.define({
+    create: build,
+    update(value, transaction) {
+      return transaction.docChanged || isLivePreview(transaction.startState) !== isLivePreview(transaction.state)
+        ? build(transaction.state) : value;
+    },
+    provide: (field) => [
+      EditorView.decorations.from(field),
+      EditorView.atomicRanges.of((view) => view.state.field(field)),
+    ],
+  });
 }
 
 function parseTaskMetadata(line) {
