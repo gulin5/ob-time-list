@@ -48,6 +48,7 @@ test("运动统计只包含选定月份，休息日不计入运动天数", () =>
 class Element {
   constructor(tag = "div", options = {}) {
     this.tag = tag; this.options = options; this.children = []; this.events = {};
+    this.value = options.attr?.value || "";
   }
   createEl(tag, options) { const child = new Element(tag, options); this.children.push(child); return child; }
   createDiv(options) { return this.createEl("div", options); }
@@ -55,6 +56,7 @@ class Element {
   addEventListener(event, callback) { this.events[event] = callback; }
   addClass() {}
   setText(text) { this.text = text; }
+  checkValidity() { return true; }
   find(predicate) { return predicate(this) ? this : this.children.map((child) => child.find(predicate)).find(Boolean); }
 }
 
@@ -175,4 +177,147 @@ test("重复同步生活打卡只替换打卡区块，保留日记和任务", as
   assert.equal((getContent().match(/生活打卡 ·/g) || []).length, 1);
   assert.ok(getContent().includes("今天很开心。\n\n- [ ] 原有任务"));
   assert.deepEqual(plain(h.parseLifeRecordBlock(getContent(), "2026-09-08").exercise), record.exercise);
+});
+
+test("快捷打卡完整往返，未熬夜与未记录区分，兼容旧心情", () => {
+  for (const lateNight of [true, false, null]) {
+    for (const mood of ["low", "medium", "high"]) {
+      const record = { lateNight, earlyRise: lateNight, mood, energy: "high", exercised: true, footBath: true,
+        checkins: ["阅读", "阅读", '拉伸 · 心情：差 $& "引号"', "__proto__"] };
+      const block = h.buildLifeRecordBlock(record, "2026-09-08");
+      assert.deepEqual(plain(h.parseLifeRecordBlock(block, "2026-09-08")), plain(h.normalizeLifeRecord(record)));
+    }
+  }
+  assert.equal(h.hasLifeRecord({ lateNight: false }), true);
+  assert.equal(h.hasLifeRecord({ footBath: true }), true);
+  assert.equal(h.hasLifeRecord({ checkins: ["阅读"] }), true);
+  assert.equal(h.parseLifeRecordBlock("> [!time-list-life] 生活打卡 · 2026-09-08\n> 心情：高", "2026-09-08").mood, "high");
+});
+
+test("无时长运动、泡脚、自定义打卡和跨月昨晚熬夜计入统计", () => {
+  const summary = h.buildLifeSummary([
+    { date: "2026-09-01", lateNight: true }, // 属于八月最后一晚
+    { date: "2026-09-08", exercised: true, footBath: true, checkins: ["阅读", "阅读"] },
+    { date: "2026-09-09", exercise: { minutes: 30 }, checkins: ["阅读"] },
+    { date: "2026-09-10", exercised: false, exercise: { minutes: 60 }, lateNight: false, sleepTime: "23:30" },
+    { date: "2026-10-01", lateNight: true, footBath: true, checkins: ["阅读"] },
+  ], "2026-09");
+  assert.equal(summary.exerciseDays, 2);
+  assert.equal(summary.exerciseTimedDays, 1);
+  assert.equal(summary.exerciseMinutes, 30);
+  assert.equal(summary.footBathDays, 1);
+  assert.equal(summary.checkinCounts["阅读"], 2);
+  assert.equal(summary.lateSleepDays, 1);
+  assert.equal(summary.averageSleepMinutes, 0);
+  assert.equal(h.buildLifeSummary([{ date: "2026-09-08", earlyRise: true }, { date: "2026-09-09", earlyRise: false, wakeTime: "06:00" }], "2026-09").earlyWakeDays, 1);
+});
+
+test("连续快捷打卡串行保存，重新读取保留所有点击与撤销", async () => {
+  const { plugin, getContent } = setup();
+  plugin.lifeDrafts = new Map();
+  plugin.state = { lifeRecords: {} };
+  const date = plugin.diaryDate;
+  const first = plugin.updateLifeCheckin(date, (record) => { record.lateNight = false; });
+  const second = plugin.updateLifeCheckin(date, (record) => { record.footBath = true; });
+  const third = plugin.updateLifeCheckin(date, (record) => { record.exercised = true; record.checkins = ["阅读"]; });
+  await Promise.all([first, second, third]);
+  const saved = h.parseLifeRecordBlock(getContent(), date);
+  assert.equal(saved.lateNight, false);
+  assert.equal(saved.footBath, true);
+  assert.equal(saved.exercised, true);
+  assert.deepEqual(plain(saved.checkins), ["阅读"]);
+  assert.equal(plugin.lifeDrafts.size, 0);
+  await plugin.updateLifeCheckin(date, (record) => { record.footBath = false; record.checkins = []; });
+  assert.equal(h.parseLifeRecordBlock(getContent(), date).footBath, false);
+  assert.ok(getContent().includes("原有日记"));
+});
+
+test("自动保存失败可重试，遇到外部修改保留草稿并不覆盖", async () => {
+  const { plugin, getContent, setContent } = setup();
+  plugin.lifeDrafts = new Map();
+  plugin.state = { lifeRecords: {} };
+  const process = plugin.app.vault.process;
+  plugin.app.vault.process = async () => { throw new Error("disk unavailable"); };
+  const date = plugin.diaryDate;
+  const key = plugin.diaryDraftKey(date);
+  await plugin.updateLifeCheckin(date, (record) => { record.footBath = true; });
+  const draft = plugin.lifeDrafts.get(key);
+  assert.match(draft.error, /disk unavailable/);
+  assert.equal(h.parseLifeRecordBlock(getContent(), date), null);
+  plugin.app.vault.process = process;
+  await plugin.saveLifeCheckin(date, key, draft);
+  assert.equal(h.parseLifeRecordBlock(getContent(), date).footBath, true);
+  const external = getContent().replace("泡脚：已完成", "昨晚熬夜：否");
+  setContent(external);
+  await plugin.updateLifeCheckin(date, (record) => { record.exercised = true; });
+  assert.equal(getContent(), external);
+  assert.match(plugin.lifeDrafts.get(key).error, /已被修改/);
+});
+
+test("生活界面仅点选打卡，三餐与作息放在一起，无时间和运动表单", async () => {
+  const plugin = new Plugin();
+  plugin.settings = { dailyFolder: "Daily", dailyCheckins: ["阅读"] };
+  plugin.state = { lifeRecords: {} };
+  plugin.lifeDrafts = new Map();
+  plugin.lifeMonth = "2026-09";
+  plugin.render = () => {};
+  plugin.syncLifeRecordToDailyNote = async (date, record) => { plugin.state.lifeRecords[date] = h.normalizeLifeRecord(record); };
+  const render = () => { const root = new Element(); plugin.renderLife(root); return root; };
+  const click = async (label) => {
+    const button = render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label);
+    assert.ok(button, label);
+    await button.events.click();
+  };
+  const root = render();
+  assert.equal(root.find((el) => el.tag === "select"), undefined);
+  assert.equal(root.find((el) => el.tag === "input" || el.tag === "textarea"), undefined);
+  assert.equal(root.find((el) => el.options.text === "补充详情（可选）"), undefined);
+  const routine = root.find((el) => el.options.cls === "time-list-life-routine");
+  for (const label of ["昨晚熬夜了吗", "今天早起了吗", "早餐", "午餐", "晚餐"]) assert.ok(routine.find((el) => el.options.attr?.["aria-label"] === label));
+  assert.equal(routine.find((el) => el.tag === "details"), undefined);
+  const checkin = root.find((el) => el.options.cls === "time-list-summary-card time-list-life-checkin");
+  const groups = checkin.children.map((el) => el.options.cls);
+  assert.ok(groups.indexOf("time-list-life-states") < groups.indexOf("time-list-life-habits"));
+  assert.ok(groups.indexOf("time-list-life-habits") < groups.indexOf("time-list-life-routine"));
+  await click("没有熬夜");
+  await click("早起了");
+  await click("高");
+  await click("好");
+  await click("运动");
+  await click("泡脚");
+  await click("阅读");
+  assert.ok(render().find((el) => el.options.text === "已记录"));
+  plugin.lifeSavedFeedback.until = Date.now() - 1;
+  assert.equal(render().find((el) => el.options.text === "已记录"), undefined);
+  const record = Object.values(plugin.state.lifeRecords)[0];
+  assert.equal(record.lateNight, false);
+  assert.equal(record.earlyRise, true);
+  assert.equal(record.energy, "high");
+  assert.equal(record.mood, "high");
+  assert.equal(record.exercised, true);
+  assert.equal(record.footBath, true);
+  assert.deepEqual(plain(record.checkins), ["阅读"]);
+  await click("熬夜了");
+  await click("熬夜了");
+  await click("泡脚");
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].lateNight, null);
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].footBath, false);
+  const quality = () => render().find((el) => el.options.attr?.["aria-label"] === "早餐感受");
+  assert.equal(quality(), undefined);
+  await click("自己做饭");
+  assert.ok(quality());
+  assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "午餐感受"), undefined);
+  await click("均衡");
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "balanced");
+  await click("均衡");
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
+  await click("偏油/重口");
+  await click("未吃");
+  assert.equal(quality(), undefined);
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
+  await click("自己做饭");
+  await click("随便应付");
+  await click("自己做饭");
+  assert.equal(quality(), undefined);
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
 });

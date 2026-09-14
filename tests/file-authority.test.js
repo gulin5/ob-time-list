@@ -53,6 +53,48 @@ function setup(initial = {}, initialStored = { settings: { dailyFolder: "Daily" 
 
 async function ready(env) { await env.plugin.loadPluginData(); await env.plugin.reloadFileState(); return env; }
 
+test("自定义打卡项目保存设置，重启后恢复，移除不删除历史记录", async () => {
+  const note = h.buildLifeRecordBlock({ checkins: ["阅读"], footBath: true }, date);
+  const env = await ready(setup({ [dailyPath]: note }));
+  await env.plugin.saveDailyCheckins([" 阅读 ", "阅读", "喝水", "泡脚", "", null]);
+  assert.deepEqual(env.stored().settings.dailyCheckins, ["阅读", "喝水"]);
+  await env.plugin.loadPluginData();
+  await env.plugin.reloadFileState();
+  assert.deepEqual(plain(env.plugin.settings.dailyCheckins), ["阅读", "喝水"]);
+  await env.plugin.saveDailyCheckins(["喝水"]);
+  assert.equal(env.files.get(dailyPath), note);
+  assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), ["阅读"]);
+});
+
+test("固定打卡文件读取列表，勾选只写日记，文件外部修改后刷新选项", async () => {
+  const source = "Templates/生活打卡.md";
+  const template = "---\ntitle: 不作为选项\n---\n# 每日打卡\n- [ ] 阅读\n- [x] 喝水\n1. 拉伸\n阅读\n- 泡脚\n<!-- 隐藏说明 -->\n```md\n- 代码示例\n```\n";
+  const env = await ready(setup({ [source]: template, [dailyPath]: taskNote([task()]) }, {
+    storageVersion: 2, settings: { dailyFolder: "Daily", lifeCheckinFile: source, dailyCheckins: ["旧选项"] },
+  }));
+  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["阅读", "喝水", "拉伸"]);
+  assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), []);
+  await env.plugin.updateLifeCheckin(date, (record) => { record.checkins = ["阅读"]; });
+  assert.equal(env.files.get(source), template);
+  assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), ["阅读"]);
+  env.files.set(source, "# 新选项\n- 散步\n- [ ] 喝水\n");
+  env.plugin.handleVaultChange(env.asFile(source));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["散步", "喝水"]);
+  assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), ["阅读"]);
+  await env.plugin.loadPluginData();
+  await env.plugin.reloadFileState();
+  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["散步", "喝水"]);
+  env.files.delete(source);
+  await env.plugin.reloadFileState();
+  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), []);
+  assert.match(env.plugin.lifeCheckinFileError, /找不到/);
+  assert.equal(env.plugin.state.tasks.length, 1);
+  env.plugin.settings.lifeCheckinFile = "";
+  await env.plugin.loadLifeCheckinOptions();
+  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["旧选项"]);
+});
+
 test("启动只从文件读取业务记录，旧插件数据先独立备份，设置文件不再存业务数据", async () => {
   const stale = task({ title: "旧缓存独有任务", uid: "stale" });
   const old = { settings: { dailyFolder: "Daily", syncToDailyNote: false }, state: {

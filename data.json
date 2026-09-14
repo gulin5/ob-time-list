@@ -2,6 +2,8 @@
   "storageVersion": 2,
   "settings": {
     "dailyFolder": "daily note",
-    "habitFile": "daily note/daily habits.md"
+    "habitFile": "daily note/daily habits.md",
+    "dailyCheckins": [],
+    "lifeCheckinFile": "daily note/daily action.md"
   }
 }

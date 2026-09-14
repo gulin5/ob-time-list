@@ -17,6 +17,8 @@ const VIEW_TYPE_TIME_LIST = "time-list-view";
 const DEFAULT_SETTINGS = {
   dailyFolder: "",
   habitFile: "",
+  dailyCheckins: [],
+  lifeCheckinFile: "",
 };
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
@@ -105,6 +107,20 @@ class TimeListSettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.habitFile = normalizeFileInput(value);
             await this.plugin.savePluginData();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("生活打卡文件")
+      .setDesc("指定固定的 Markdown 文件，每行一个打卡项，支持列表或复选框。文件修改后自动更新；留空时使用界面添加的选项。")
+      .addText((text) => {
+        text.setPlaceholder("例如 Templates/生活打卡.md")
+          .setValue(this.plugin.settings.lifeCheckinFile || "")
+          .onChange(async (value) => {
+            this.plugin.settings.lifeCheckinFile = normalizeFileInput(value);
+            await this.plugin.savePluginData();
+            await this.plugin.loadLifeCheckinOptions();
+            this.plugin.render();
           });
       });
 
@@ -332,6 +348,8 @@ class DailyTimeListPlugin extends Plugin {
   async onunload() {
     this.stopTicker();
     if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
+    await Promise.allSettled([...this.lifeDrafts.values()].map((draft) => draft.pending));
+    globalThis.clearTimeout?.(this.lifeSavedFeedbackTimer);
     await this.fileOperationQueue?.catch(() => undefined);
     await this.app.workspace.detachLeavesOfType(VIEW_TYPE_TIME_LIST);
   }
@@ -371,6 +389,7 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   async reloadFileState() {
+    await this.loadLifeCheckinOptions();
     const tasks = [];
     const lifeRecords = {};
     const dismissedHabitTasks = {};
@@ -501,7 +520,9 @@ class DailyTimeListPlugin extends Plugin {
   handleVaultChange(file, oldPath = "") {
     if (!file) return;
     const isFolder = file.extension === undefined;
-    if (!isFolder && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
+    const checkinPath = normalizeFileInput(this.settings.lifeCheckinFile);
+    const isCheckinFile = checkinPath && [file.path, oldPath].includes(checkinPath);
+    if (!isFolder && !isCheckinFile && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
     for (const [key, draft] of this.diaryDrafts || []) {
       if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
     }
@@ -871,94 +892,99 @@ class DailyTimeListPlugin extends Plugin {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-life-section" });
     const today = todayKey();
     const lifeKey = this.diaryDraftKey(today);
-    const record = this.lifeDrafts.get(lifeKey) || this.getLifeRecord(today);
-    const baseRecord = record.base || this.getLifeRecord(today);
+    const draft = this.lifeDrafts.get(lifeKey);
+    const record = draft || this.getLifeRecord(today);
     const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
-    const head = checkin.createDiv({ cls: "time-list-card-head" });
-    appendInlineIcon(head, "heart-pulse");
-    head.createEl("strong", { text: "今天的生活打卡" });
-    head.createSpan({ cls: "time-list-analysis-subtitle", text: today });
-
-    const sleepGrid = checkin.createDiv({ cls: "time-list-life-fields" });
-    const wakeInput = this.renderLifeTimeField(sleepGrid, "起床时间", record.wakeTime);
-    const sleepInput = this.renderLifeTimeField(sleepGrid, "昨晚入睡（24 小时制）", record.sleepTime);
-    const energyInput = this.renderLifeSelectField(sleepGrid, "今天精力", record.energy, [
-      ["", "未记录"], ["low", "低"], ["medium", "中"], ["high", "高"],
-    ]);
-    const moodInput = this.renderLifeSelectField(sleepGrid, "今天心情", record.mood, [
-      ["", "未记录"], ["low", "差"], ["medium", "普通"], ["high", "好"],
-    ]);
-    checkin.createDiv({
-      cls: "time-list-life-hint",
-      text: "例如晚上 10:33 请填写 22:33；生活打卡按今天保存，月度睡眠统计会归到实际入睡那一晚。",
+    const head = checkin.createDiv({ cls: "time-list-life-heading" });
+    const emblem = head.createDiv({ cls: "time-list-life-emblem" });
+    appendInlineIcon(emblem, "heart-pulse");
+    const heading = head.createDiv({ cls: "time-list-life-heading-text" });
+    heading.createSpan({ cls: "time-list-life-date", text: `${Number(today.slice(5, 7))} 月 ${Number(today.slice(8))} 日 · 今天` });
+    heading.createEl("h3", { text: "生活打卡" });
+    const saved = !draft && this.lifeSavedFeedback?.key === lifeKey && this.lifeSavedFeedback.until > Date.now();
+    const status = head.createDiv({ cls: `time-list-life-save-status${draft?.error ? " is-error" : saved ? " is-saved" : ""}`, attr: { role: "status", "aria-live": "polite" } });
+    appendInlineIcon(status, draft?.error ? "circle-alert" : draft?.saving ? "loader-circle" : saved ? "circle-check" : "cloud-check");
+    status.createSpan({ text: draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : saved ? "已记录" : "自动保存" });
+    checkin.createDiv({ cls: "time-list-life-intro", text: "照顾好自己，从今天的小事开始。" });
+    const update = (change) => this.updateLifeCheckin(today, change);
+    const states = checkin.createDiv({ cls: "time-list-life-states" });
+    this.renderLifeChoices(states, "今天精力", record.energy, [["low", "低"], ["medium", "中"], ["high", "高"]], (value) => update((next) => { next.energy = value; }));
+    this.renderLifeChoices(states, "今天心情", record.mood, [["low", "差"], ["medium", "普通"], ["high", "好"]], (value) => update((next) => { next.mood = value; }));
+    const names = this.getLifeCheckinOptions();
+    const checkinFile = normalizeFileInput(this.settings.lifeCheckinFile);
+    const habitSection = checkin.createDiv({ cls: "time-list-life-habits" });
+    const habitHead = habitSection.createDiv({ cls: "time-list-life-subhead" });
+    habitHead.createEl("strong", { text: "每日小事" });
+    const completed = Number(isLifeExerciseDone(record)) + Number(record.footBath) + names.filter((name) => record.checkins.includes(name)).length;
+    habitHead.createSpan({ cls: "time-list-life-progress", text: `已完成 ${completed} / ${names.length + 2}` });
+    const habits = habitSection.createDiv({ cls: "time-list-life-habit-grid" });
+    this.renderLifeChip(habits, "运动", isLifeExerciseDone(record), () => update((next) => { next.exercised = !isLifeExerciseDone(next); }), { tile: true, icon: "dumbbell" });
+    this.renderLifeChip(habits, "泡脚", record.footBath, () => update((next) => { next.footBath = !next.footBath; }), { tile: true, icon: "droplets" });
+    for (const name of names) {
+      this.renderLifeChip(habits, name, record.checkins.includes(name), () => update((next) => {
+        next.checkins = next.checkins.includes(name) ? next.checkins.filter((item) => item !== name) : [...next.checkins, name];
+      }), { tile: true, icon: "circle-dot" });
+    }
+    const habitActions = habitSection.createDiv({ cls: "time-list-life-habit-actions" });
+    const add = habitActions.createEl("button", { cls: "time-list-life-add", attr: { type: "button" } });
+    appendInlineIcon(add, checkinFile ? "file-pen-line" : "plus");
+    add.createSpan({ text: checkinFile ? "编辑打卡文件" : "添加打卡项" });
+    add.addEventListener("click", async () => {
+      if (checkinFile) {
+        try {
+          const file = this.app.vault.getAbstractFileByPath(checkinFile);
+          if (!file || file.extension !== "md") throw new Error(`找不到 Markdown 文件：${checkinFile}`);
+          await this.app.workspace.getLeaf("tab").openFile(file);
+        } catch (error) { notice(error.message); }
+        return;
+      }
+      new TaskTextModal(this.app, "添加每日打卡项", "例如：阅读、拉伸、喝水。每行一个，每天都会显示。", async (value) => {
+        const added = normalizeDailyCheckins(value.split(/\r?\n/));
+        if (!added.length) return;
+        await this.saveDailyCheckins([...normalizeDailyCheckins(this.settings.dailyCheckins), ...added]);
+      }).open();
     });
+    if (names.length && !checkinFile) {
+      const manage = habitActions.createEl("details", { cls: "time-list-life-manage" });
+      manage.createEl("summary", { text: "管理打卡项" });
+      const list = manage.createDiv({ cls: "time-list-life-chips" });
+      for (const name of names) {
+        list.createEl("button", { text: `移除 ${name}` }).addEventListener("click", () => this.saveDailyCheckins(normalizeDailyCheckins(this.settings.dailyCheckins).filter((item) => item !== name)));
+      }
+      manage.createDiv({ cls: "time-list-life-hint", text: "移除后不再显示，已写入日记的历史记录会保留。" });
+    }
+    habitSection.createDiv({ cls: "time-list-life-hint time-list-life-tap-hint", text: "点一下完成，再点一下撤销" });
+    if (checkinFile) habitSection.createDiv({ cls: `time-list-life-hint${this.lifeCheckinFileError ? " time-list-life-error" : ""}`, text: this.lifeCheckinFileError || `选项来自 ${checkinFile}` });
+    if (draft?.error) {
+      const error = checkin.createDiv({ cls: "time-list-life-error", attr: { role: "alert" }, text: `未保存：${draft.error}` });
+      error.createEl("button", { text: "重试保存" }).addEventListener("click", () => this.saveLifeCheckin(today, lifeKey, draft));
+    }
 
-    const meals = checkin.createDiv({ cls: "time-list-life-meals" });
-    meals.createEl("strong", { text: "三餐记录" });
-    const mealInputs = {};
+    const routine = checkin.createDiv({ cls: "time-list-life-routine" });
+    const routineHead = routine.createDiv({ cls: "time-list-life-subhead" });
+    routineHead.createEl("strong", { text: "作息与三餐" });
+    routineHead.createSpan({ cls: "time-list-life-hint", text: "好好睡觉，按时吃饭" });
+    const sleep = routine.createDiv({ cls: "time-list-life-sleep-grid" });
+    const night = sleep.createDiv({ cls: "time-list-life-sleep-cell" });
+    this.renderLifeChoices(night, "昨晚熬夜了吗", record.lateNight, [[false, "没有熬夜"], [true, "熬夜了"]], (value) => update((next) => { next.lateNight = value; }), null);
+    const morning = sleep.createDiv({ cls: "time-list-life-sleep-cell" });
+    this.renderLifeChoices(morning, "今天早起了吗", record.earlyRise, [[true, "早起了"], [false, "没有早起"]], (value) => update((next) => { next.earlyRise = value; }), null);
+    const meals = routine.createDiv({ cls: "time-list-life-meals" });
     LIFE_MEALS.forEach(([key, label]) => {
-      const meal = record.meals[key] || {};
-      const row = meals.createDiv({ cls: "time-list-life-meal-row" });
-      row.createSpan({ text: label });
-      const source = createSelect(row, meal.source, LIFE_MEAL_SOURCES);
-      const quality = createSelect(row, meal.quality, LIFE_MEAL_QUALITIES);
-      mealInputs[key] = { source, quality };
-    });
-
-    const exercise = checkin.createDiv({ cls: "time-list-life-meals" });
-    exercise.createEl("strong", { text: "运动记录" });
-    const exerciseGrid = exercise.createDiv({ cls: "time-list-life-fields" });
-    const exerciseType = this.renderLifeTextField(exerciseGrid, "运动项目", record.exercise.type, "例如跑步、力量训练");
-    const exerciseMinutes = this.renderLifeTextField(exerciseGrid, "运动时长（分钟）", record.exercise.minutes || "", "0");
-    exerciseMinutes.type = "number";
-    exerciseMinutes.min = "0";
-    exerciseMinutes.max = "1440";
-    exerciseMinutes.step = "1";
-    const exerciseNote = this.renderLifeTextField(exercise, "运动备注", record.exercise.note, "例如 5 公里、3 组，或今日休息");
-
-    const readDraft = () => ({
-      base: baseRecord,
-      wakeTime: wakeInput.value,
-      sleepTime: sleepInput.value,
-      energy: energyInput.value,
-      mood: moodInput.value,
-      exercise: { type: exerciseType.value, minutes: exerciseMinutes.value, note: exerciseNote.value },
-      meals: Object.fromEntries(LIFE_MEALS.map(([key]) => [key, {
-        source: mealInputs[key].source.value,
-        quality: mealInputs[key].quality.value,
-      }])),
-    });
-    const rememberDraft = () => this.lifeDrafts.set(lifeKey, readDraft());
-    checkin.addEventListener("input", rememberDraft);
-    checkin.addEventListener("change", rememberDraft);
-    const actions = checkin.createDiv({ cls: "time-list-modal-actions" });
-    const save = actions.createEl("button", { text: "保存生活打卡", cls: "mod-cta" });
-    save.addEventListener("click", async () => {
-      if (!exerciseMinutes.checkValidity()) {
-        notice("运动时长请填写 0 到 1440 之间的整数分钟。");
-        return;
-      }
-      const nextRecord = normalizeLifeRecord(readDraft());
-      const sleepMinutes = getSleepMinutes(nextRecord.sleepTime, nextRecord.wakeTime);
-      if (sleepMinutes > 0 && (sleepMinutes < 2 * 60 || sleepMinutes > 16 * 60)) {
-        notice("睡眠时长异常，请确认入睡时间使用 24 小时制，例如晚上 10:33 应填写 22:33。");
-        return;
-      }
-      save.disabled = true;
-      try {
-        await this.syncLifeRecordToDailyNote(today, nextRecord, baseRecord);
-        this.lifeDrafts.delete(lifeKey);
-        notice("生活打卡已保存到今日日记");
-        this.render();
-      } catch (error) {
-        notice(`生活打卡保存未完成，请重试：${error.message}`);
-      } finally {
-        save.disabled = false;
+      const meal = record.meals[key];
+      const row = meals.createDiv({ cls: "time-list-life-meal" });
+      this.renderLifeChoices(row, label, meal.source, LIFE_MEAL_SOURCES.filter(([value]) => value), (value) => update((next) => {
+        next.meals[key].source = value;
+        if (!value || value === "skip") next.meals[key].quality = "";
+      }));
+      if (meal.source && meal.source !== "skip") {
+        const quality = row.createDiv({ cls: "time-list-life-meal-quality" });
+        this.renderLifeChoices(quality, `${label}感受`, meal.quality, LIFE_MEAL_QUALITIES.filter(([value]) => value), (value) => update((next) => { next.meals[key].quality = value; }));
       }
     });
 
     const monthCard = section.createDiv({ cls: "time-list-summary-card time-list-life-month" });
-    const monthToolbar = monthCard.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar" });
+    const monthToolbar = monthCard.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar time-list-life-month-toolbar" });
     const left = monthToolbar.createDiv({ cls: "time-list-inline-actions" });
     addIconButton(left, "chevron-left", "上个月", () => {
       this.lifeMonth = shiftMonthKey(this.lifeMonth, -1);
@@ -980,16 +1006,19 @@ class DailyTimeListPlugin extends Plugin {
     const summary = buildLifeSummary(this.getLifeRecordsForMonth(this.lifeMonth, true), this.lifeMonth);
     const metrics = monthCard.createDiv({ cls: "time-list-metrics time-list-metrics--life" });
     this.renderMetricCard(metrics, "打卡天数", `${summary.recordDays} 天`, "calendar-check");
-    this.renderMetricCard(metrics, "平均睡眠", summary.averageSleepMinutes ? formatCompactMinutes(summary.averageSleepMinutes) : "--", "bed-double");
-    this.renderMetricCard(metrics, "熬夜天数", `${summary.lateSleepDays} 天`, "moon");
-    this.renderMetricCard(metrics, "早起天数", `${summary.earlyWakeDays} 天`, "sunrise");
-    this.renderMetricCard(metrics, "睡眠不足", `${summary.shortSleepDays} 天`, "triangle-alert");
-    this.renderMetricCard(metrics, "三餐记全", `${summary.fullMealRecordDays} 天`, "utensils-crossed");
     this.renderMetricCard(metrics, "运动天数", `${summary.exerciseDays} 天`, "dumbbell");
-    this.renderMetricCard(metrics, "运动总时长", formatCompactMinutes(summary.exerciseMinutes), "timer");
-    this.renderMetricCard(metrics, "运动日均时长", summary.exerciseDays ? formatCompactMinutes(Math.round(summary.exerciseMinutes / summary.exerciseDays)) : "--", "activity");
+    this.renderMetricCard(metrics, "泡脚天数", `${summary.footBathDays} 天`, "droplets");
+    this.renderMetricCard(metrics, "熬夜天数", `${summary.lateSleepDays} 天`, "moon");
+    const moreStats = monthCard.createEl("details", { cls: "time-list-life-details time-list-life-more-stats" });
+    moreStats.open = Boolean(this.lifeStatsOpen);
+    moreStats.addEventListener("toggle", () => { this.lifeStatsOpen = moreStats.open; });
+    moreStats.createEl("summary", { text: "查看详细统计" });
+    const detailMetrics = moreStats.createDiv({ cls: "time-list-metrics time-list-metrics--life" });
+    this.renderMetricCard(detailMetrics, "早起天数", `${summary.earlyWakeDays} 天`, "sunrise");
+    this.renderMetricCard(detailMetrics, "三餐记全", `${summary.fullMealRecordDays} 天`, "utensils-crossed");
 
-    const breakdown = monthCard.createDiv({ cls: "time-list-life-summary-grid" });
+    const breakdown = moreStats.createDiv({ cls: "time-list-life-summary-grid" });
+    this.renderLifeBreakdownCard(breakdown, "每日打卡", "check", Object.entries(summary.checkinCounts).map(([label, count]) => ({ label, count, total: summary.recordDays, unit: "天" })), "还没有自定义打卡记录。");
     this.renderLifeBreakdownCard(
       breakdown,
       "状态分布",
@@ -1059,16 +1088,130 @@ class DailyTimeListPlugin extends Plugin {
     );
   }
 
-  renderLifeTimeField(parent, label, value) {
-    const field = parent.createDiv({ cls: "time-list-life-field" });
-    field.createSpan({ text: label });
-    return field.createEl("input", { attr: { type: "time", value: value || "" } });
+  renderLifeChip(parent, label, active, onClick, options = {}) {
+    const button = parent.createEl("button", {
+      cls: `time-list-life-chip${options.tile ? " time-list-life-habit" : ""}${active ? " is-active" : ""}`,
+      attr: { type: "button", "aria-pressed": String(Boolean(active)), "aria-label": label },
+    });
+    if (options.icon) {
+      const icon = button.createSpan({ cls: "time-list-life-chip-icon", attr: { "aria-hidden": "true" } });
+      appendInlineIcon(icon, options.icon);
+    }
+    const copy = button.createSpan({ cls: "time-list-life-chip-copy" });
+    copy.createSpan({ cls: "time-list-life-chip-label", text: label });
+    if (options.tile) {
+      copy.createSpan({ cls: "time-list-life-chip-caption", text: active ? "已完成" : "点击打卡" });
+      const mark = button.createSpan({ cls: "time-list-life-chip-mark", attr: { "aria-hidden": "true" } });
+      if (active) appendInlineIcon(mark, "check");
+    }
+    button.addEventListener("click", onClick);
+    return button;
   }
 
-  renderLifeSelectField(parent, label, value, options) {
-    const field = parent.createDiv({ cls: "time-list-life-field" });
-    field.createSpan({ text: label });
-    return createSelect(field, value, options);
+  renderLifeChoices(parent, label, value, options, onChange, empty = "") {
+    const row = parent.createDiv({ cls: "time-list-life-choice-row", attr: { role: "group", "aria-label": label } });
+    row.createSpan({ cls: "time-list-life-choice-label", text: label });
+    const choices = row.createDiv({ cls: "time-list-life-chips" });
+    const icons = {
+      今天精力: { low: "battery-low", medium: "battery-medium", high: "battery-full" },
+      今天心情: { low: "frown", medium: "meh", high: "smile" },
+      昨晚熬夜了吗: { false: "moon", true: "moon-star" },
+      今天早起了吗: { true: "sunrise", false: "sun" },
+    };
+    for (const [key, text] of options) this.renderLifeChip(choices, text, value === key, () => onChange(value === key ? empty : key), { icon: icons[label]?.[key] });
+  }
+
+  getLifeCheckinOptions() {
+    const path = normalizeFileInput(this.settings.lifeCheckinFile);
+    return path ? (this.lifeCheckinSourcePath === path ? this.fileDailyCheckins || [] : []) : normalizeDailyCheckins(this.settings.dailyCheckins);
+  }
+
+  async loadLifeCheckinOptions() {
+    const path = normalizeFileInput(this.settings.lifeCheckinFile);
+    let names = [];
+    let error = "";
+    if (path) {
+      try {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!file || file.extension !== "md") throw new Error(`找不到生活打卡文件：${path}`);
+        const markdown = await this.app.vault.read(file);
+        names = parseLifeCheckinOptions(markdown);
+      } catch (cause) { error = cause.message; }
+    }
+    if (path !== normalizeFileInput(this.settings.lifeCheckinFile)) return;
+    this.lifeCheckinSourcePath = path;
+    this.fileDailyCheckins = names;
+    this.lifeCheckinFileError = error;
+  }
+
+  async saveDailyCheckins(names) {
+    const previous = this.settings.dailyCheckins;
+    this.settings.dailyCheckins = normalizeDailyCheckins(names);
+    try {
+      await this.savePluginData();
+    } catch (error) {
+      this.settings.dailyCheckins = previous;
+      notice(`打卡项保存失败：${error.message}`);
+    }
+    this.render();
+  }
+
+  updateLifeCheckin(date, change) {
+    const key = this.diaryDraftKey(date);
+    let draft = this.lifeDrafts.get(key);
+    if (!draft) {
+      const base = this.getLifeRecord(date);
+      draft = { ...normalizeLifeRecord(base), base, revision: 0 };
+      this.lifeDrafts.set(key, draft);
+    }
+    change(draft);
+    draft.revision += 1;
+    draft.error = "";
+    return this.saveLifeCheckin(date, key, draft);
+  }
+
+  async saveLifeCheckin(date, key, draft) {
+    if (draft.saving) { this.render(); return draft.pending; }
+    this.lifeSavedFeedback = null;
+    draft.saving = true;
+    draft.error = "";
+    this.render();
+    draft.pending = (async () => {
+      try {
+        let savedRevision;
+        do {
+          savedRevision = draft.revision;
+          const next = normalizeLifeRecord(draft);
+          await this.syncLifeRecordToDailyNote(date, next, draft.base);
+          draft.base = next;
+        } while (savedRevision !== draft.revision);
+        this.lifeDrafts.delete(key);
+        this.showLifeSavedFeedback(key);
+      } catch (error) {
+        draft.error = error.message;
+      } finally {
+        draft.saving = false;
+        this.render();
+      }
+    })();
+    return draft.pending;
+  }
+
+  showLifeSavedFeedback(key) {
+    globalThis.clearTimeout?.(this.lifeSavedFeedbackTimer);
+    const feedback = { key, until: Date.now() + 2200 };
+    this.lifeSavedFeedback = feedback;
+    this.lifeSavedFeedbackTimer = globalThis.setTimeout?.(() => {
+      if (this.lifeSavedFeedback !== feedback) return;
+      this.lifeSavedFeedback = null;
+      // Update only the status so the timeout never interrupts a click or typing.
+      const status = this.view?.contentEl.querySelector(".time-list-life-save-status.is-saved");
+      if (!status) return;
+      status.classList.remove("is-saved");
+      status.empty();
+      appendInlineIcon(status, "cloud-check");
+      status.createSpan({ text: "自动保存" });
+    }, 2200);
   }
 
   getLifeRecord(date) {
@@ -1083,14 +1226,6 @@ class DailyTimeListPlugin extends Plugin {
     return dates
       .map((date) => ({ ...this.getLifeRecord(date), date }))
       .filter((record) => hasLifeRecord(record));
-  }
-
-  renderLifeTextField(parent, label, value, placeholder) {
-    const field = parent.createEl("label", { cls: "time-list-life-field" });
-    field.createSpan({ text: label });
-    const input = field.createEl("input", { type: "text", attr: { placeholder } });
-    input.value = value;
-    return input;
   }
 
   async syncLifeRecordToDailyNote(date, record, baseRecord) {
@@ -3197,6 +3332,25 @@ function normalizeLifeRecords(value) {
   return result;
 }
 
+function parseLifeCheckinOptions(markdown) {
+  const lines = maskNonTaskLines(normalizeLineBreaks(markdown).split("\n"));
+  const text = lines.join("\n").replace(/<!--[\s\S]*?-->/g, "");
+  return normalizeDailyCheckins(parseHabitTitles(text.split("\n")
+    .filter((line) => !/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line))
+    .map((line) => line.replace(/^\s*\d+[.)]\s+/, "")).join("\n")));
+}
+
+function normalizeDailyCheckins(value) {
+  return [...new Set((Array.isArray(value) ? value : [])
+    .filter((name) => typeof name === "string")
+    .map((name) => name.replace(/[\r\n]+/g, " ").trim())
+    .filter((name) => name && !["运动", "泡脚"].includes(name)))];
+}
+
+function isLifeExerciseDone(record) {
+  return typeof record.exercised === "boolean" ? record.exercised : record.exercise.minutes > 0;
+}
+
 function normalizeLifeRecord(record = {}) {
   const meals = record?.meals && typeof record.meals === "object" ? record.meals : {};
   const sources = new Set(LIFE_MEAL_SOURCES.map(([value]) => value));
@@ -3205,6 +3359,11 @@ function normalizeLifeRecord(record = {}) {
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(record?.date || "").trim()) ? String(record.date).trim() : "",
     wakeTime: normalizeLifeTime(record?.wakeTime),
     sleepTime: normalizeLifeTime(record?.sleepTime),
+    lateNight: typeof record?.lateNight === "boolean" ? record.lateNight : null,
+    earlyRise: typeof record?.earlyRise === "boolean" ? record.earlyRise : null,
+    exercised: typeof record?.exercised === "boolean" ? record.exercised : null,
+    footBath: record?.footBath === true,
+    checkins: normalizeDailyCheckins(record?.checkins),
     energy: ["low", "medium", "high"].includes(record?.energy) ? record.energy : "",
     mood: ["low", "medium", "high"].includes(record?.mood) ? record.mood : "",
     exercise: {
@@ -3229,7 +3388,7 @@ function normalizeLifeTime(value) {
 
 function hasLifeRecord(record) {
   const normalized = normalizeLifeRecord(record);
-  return Boolean(normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.mood || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
+  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.mood || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
     const meal = normalized.meals[key];
     return meal.source || meal.quality;
   }));
@@ -3246,7 +3405,7 @@ function buildLifeRecordBlock(record, date) {
   }
   if (normalized.sleepTime) {
     details.push(`昨晚入睡：${normalized.sleepTime}`);
-    details.push(`作息：${isLateSleepTime(normalized.sleepTime) ? "熬夜" : "早睡"}`);
+    if (normalized.lateNight === null) details.push(`作息：${isLateSleepTime(normalized.sleepTime) ? "熬夜" : "早睡"}`);
   }
   const sleepMinutes = getSleepMinutes(normalized.sleepTime, normalized.wakeTime);
   if (sleepMinutes > 0) {
@@ -3256,7 +3415,7 @@ function buildLifeRecordBlock(record, date) {
     details.push(`精力：${lifeLevelText(normalized.energy)}`);
   }
   if (normalized.mood) {
-    details.push(`心情：${lifeLevelText(normalized.mood)}`);
+    details.push(`心情：${({ low: "差", medium: "普通", high: "好" })[normalized.mood]}`);
   }
   if (details.length > 0) {
     lines.push(`> ${details.join(" · ")}`);
@@ -3270,6 +3429,11 @@ function buildLifeRecordBlock(record, date) {
   if (normalized.exercise.type) lines.push(`> 运动项目：${normalized.exercise.type}`);
   if (normalized.exercise.minutes) lines.push(`> 运动时长：${normalized.exercise.minutes} 分钟`);
   if (normalized.exercise.note) lines.push(`> 运动备注：${normalized.exercise.note}`);
+  if (normalized.lateNight !== null) lines.push(`> 昨晚熬夜：${normalized.lateNight ? "是" : "否"}`);
+  if (normalized.earlyRise !== null) lines.push(`> 今天早起：${normalized.earlyRise ? "是" : "否"}`);
+  if (normalized.exercised !== null) lines.push(`> 运动打卡：${normalized.exercised ? "已完成" : "未完成"}`);
+  if (normalized.footBath) lines.push("> 泡脚：已完成");
+  if (normalized.checkins.length) lines.push(`> 每日打卡：${JSON.stringify(normalized.checkins)}`);
   return lines.join("\n");
 }
 
@@ -3280,8 +3444,11 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     return null;
   }
   const content = match[expectedDate ? 1 : 2] || "";
-  const valueOf = (label) => new RegExp(`${label}：([^·\\r\\n]+)`).exec(content)?.[1]?.trim() || "";
+  const summaryContent = content.split(/\r?\n/).filter((line) => /^> (起床|昨晚入睡|作息|睡眠|精力|心情|早餐|午餐|晚餐)：/.test(line)).join("\n");
+  const valueOf = (label) => new RegExp(`${label}：([^·\\r\\n]+)`).exec(summaryContent)?.[1]?.trim() || "";
   const exerciseValueOf = (label) => new RegExp(`^> ${label}：([^\\r\\n]*)`, "m").exec(content)?.[1]?.trim() || "";
+  let checkins = [];
+  try { checkins = JSON.parse(exerciseValueOf("每日打卡") || "[]"); } catch (_) { /* Ignore malformed custom data. */ }
   const meals = {};
   LIFE_MEALS.forEach(([key, label]) => {
     const value = valueOf(label);
@@ -3293,8 +3460,13 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
   return normalizeLifeRecord({
     wakeTime: valueOf("起床"),
     sleepTime: valueOf("昨晚入睡"),
+    lateNight: ({ 是: true, 否: false })[exerciseValueOf("昨晚熬夜")] ?? null,
+    earlyRise: ({ 是: true, 否: false })[exerciseValueOf("今天早起")] ?? null,
+    exercised: ({ 已完成: true, 未完成: false })[exerciseValueOf("运动打卡")] ?? null,
+    footBath: exerciseValueOf("泡脚") === "已完成",
+    checkins,
     energy: { 低: "low", 中: "medium", 高: "high" }[valueOf("精力")] || "",
-    mood: { 差: "low", 普通: "medium", 好: "high" }[valueOf("心情")] || "",
+    mood: { 差: "low", 普通: "medium", 好: "high", 低: "low", 中: "medium", 高: "high" }[valueOf("心情")] || "",
     exercise: {
       type: exerciseValueOf("运动项目"),
       minutes: Number(exerciseValueOf("运动时长").replace(/\s*分钟$/, "")),
@@ -3325,10 +3497,12 @@ function buildLifeSummary(records, month = "") {
   let totalEnergyScore = 0;
   let totalMoodScore = 0;
   const lateSleepDates = new Set();
+  const checkinCounts = Object.create(null);
 
   visibleRecords.forEach((record) => {
+    record.checkins.forEach((name) => { checkinCounts[name] = (checkinCounts[name] || 0) + 1; });
     const wake = timeToMinutes(record.wakeTime);
-    if (wake >= 0 && wake <= 7 * 60) {
+    if (record.earlyRise ?? (wake >= 0 && wake <= 7 * 60)) {
       earlyWakeDays += 1;
     }
     if (record.energy && energyCounts[record.energy] !== undefined) {
@@ -3382,7 +3556,7 @@ function buildLifeSummary(records, month = "") {
         shortSleepDays += 1;
       }
     }
-    if (isLateSleepTime(record.sleepTime) && !lateSleepDates.has(sleepDate)) {
+    if ((record.lateNight ?? isLateSleepTime(record.sleepTime)) && !lateSleepDates.has(sleepDate)) {
       lateSleepDates.add(sleepDate);
       lateSleepDays += 1;
     }
@@ -3391,8 +3565,11 @@ function buildLifeSummary(records, month = "") {
   const trackedMealQualities = mealQualityCounts.balanced + mealQualityCounts.heavy + mealQualityCounts.quick;
   return {
     recordDays: visibleRecords.length,
-    exerciseDays: visibleRecords.filter((record) => record.exercise.minutes > 0).length,
-    exerciseMinutes: visibleRecords.reduce((sum, record) => sum + record.exercise.minutes, 0),
+    exerciseDays: visibleRecords.filter(isLifeExerciseDone).length,
+    exerciseTimedDays: visibleRecords.filter((record) => isLifeExerciseDone(record) && record.exercise.minutes > 0).length,
+    exerciseMinutes: visibleRecords.reduce((sum, record) => sum + (isLifeExerciseDone(record) ? record.exercise.minutes : 0), 0),
+    footBathDays: visibleRecords.filter((record) => record.footBath).length,
+    checkinCounts,
     sleepRecordDays,
     averageSleepMinutes: sleepMinutes.length ? Math.round(sleepMinutes.reduce((sum, value) => sum + value, 0) / sleepMinutes.length) : 0,
     shortestSleepMinutes: sleepMinutes.length ? Math.min(...sleepMinutes) : 0,
@@ -3446,7 +3623,7 @@ function getLifeSleepDate(record) {
   }
   const sleep = timeToMinutes(record?.sleepTime);
   if (sleep < 0) {
-    return "";
+    return typeof record?.lateNight === "boolean" ? shiftDateKey(recordDate, -1) : "";
   }
   const wake = timeToMinutes(record?.wakeTime);
   if (wake >= 0) {

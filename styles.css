@@ -287,28 +287,149 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.time-list-life-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.time-list-life-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
 .time-list-life-hint {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.45;
 }
 
-.time-list-life-field input,
-.time-list-life-field select,
+.time-list-life-section {
+  --life-accent: color-mix(in srgb, #528b70 85%, var(--text-normal));
+  --life-border: color-mix(in srgb, #528b70 35%, var(--background-modifier-border));
+  container-type: inline-size;
+  gap: 18px;
+}
+
+.time-list-life-section .time-list-life-checkin,
+.time-list-life-section .time-list-life-month {
+  padding: 20px;
+  border-radius: 18px;
+  gap: 18px;
+  background: transparent;
+}
+
+.time-list-life-section button,
+.time-list-life-section button:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+.time-list-life-heading { display: flex; align-items: center; gap: 12px; }
+.time-list-life-heading-text { flex: 1; min-width: 0; }
+.time-list-life-heading h3 { margin: 3px 0 0; font-size: 20px; font-weight: 650; letter-spacing: .02em; }
+.time-list-life-date { color: var(--text-muted); font-size: 11px; }
+.time-list-life-emblem { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 auto; border-radius: 14px; background: transparent; color: var(--life-accent); }
+.time-list-life-emblem svg { width: 23px; height: 23px; }
+.time-list-life-save-status { display: flex; align-items: center; gap: 4px; color: var(--life-accent); font-size: 11px; white-space: nowrap; }
+.time-list-life-save-status svg { width: 13px; height: 13px; }
+.time-list-life-save-status.is-error { color: var(--text-error); }
+.time-list-life-save-status.is-saved { padding: 4px 7px; border-radius: 8px; background: transparent; font-weight: 600; }
+.time-list-life-intro { color: var(--text-muted); font-size: 12px; margin-top: -6px; }
+.time-list-life-subhead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.time-list-life-subhead strong { font-size: 14px; font-weight: 600; }
+.time-list-life-progress { background: transparent; color: var(--life-accent); border-radius: 20px; padding: 3px 9px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.time-list-life-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.time-list-life-states > .time-list-life-choice-row { padding: 12px; background: transparent; border-radius: 12px; }
+.time-list-life-choice-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.time-list-life-choice-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.time-list-life-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.time-list-life-section button.time-list-life-chip { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 34px; height: auto; padding: 6px 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-muted); box-shadow: none; white-space: normal; font-size: 12px; transition: border-color 120ms ease, color 120ms ease; }
+.time-list-life-chip-copy { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
+.time-list-life-chip-label { overflow-wrap: anywhere; }
+.time-list-life-chip-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.time-list-life-chip-icon svg { width: 16px; height: 16px; }
+.time-list-life-section button.time-list-life-chip:hover { background: transparent; color: var(--text-normal); }
+.time-list-life-section button.time-list-life-chip.is-active { background: transparent; border-color: var(--life-border); color: var(--life-accent); font-weight: 600; }
+.time-list-life-section button:focus-visible,
+.time-list-life-section summary:focus-visible { outline: 2px solid var(--life-accent); outline-offset: 3px; }
+.time-list-life-states .time-list-life-chip { flex: 1; flex-direction: column; }
+.time-list-life-states .time-list-life-chip-label { white-space: nowrap; }
+.time-list-life-states .time-list-life-chip-icon svg { width: 20px; height: 20px; }
+.time-list-life-routine { padding-top: 18px; border-top: 1px solid var(--background-modifier-border); }
+.time-list-life-sleep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.time-list-life-sleep-cell { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.time-list-life-sleep-cell .time-list-life-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.time-list-life-sleep-cell button.time-list-life-chip { padding: 7px 4px; flex-direction: column; font-size: 11px; background: transparent; }
+.time-list-life-routine > .time-list-life-meals { margin-top: 16px; }
+.time-list-life-section .time-list-life-meals { gap: 0; }
+.time-list-life-meal { padding: 12px 0; border-top: 1px solid var(--background-modifier-border); }
+.time-list-life-meal > .time-list-life-choice-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 6px; }
+.time-list-life-meal .time-list-life-chips { gap: 3px; }
+.time-list-life-meal button.time-list-life-chip { padding: 5px 7px; min-height: 30px; font-size: 11px; background: transparent; }
+.time-list-life-meal-quality { margin: 10px 0 0 36px; padding-left: 10px; border-left: 2px solid var(--life-border); }
+.time-list-life-meal-quality .time-list-life-choice-label { font-size: 10px; font-weight: 400; }
+.time-list-life-habits { padding-top: 18px; border-top: 1px solid var(--background-modifier-border); }
+.time-list-life-habit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.time-list-life-section button.time-list-life-habit { padding: 14px 12px; min-height: 78px; justify-content: flex-start; gap: 10px; border: 1px solid var(--background-modifier-border); border-radius: 12px; text-align: left; color: var(--text-normal); }
+.time-list-life-habit .time-list-life-chip-icon { width: 32px; height: 32px; border-radius: 10px; background: transparent; color: var(--text-muted); }
+.time-list-life-habit.is-active .time-list-life-chip-icon { background: transparent; color: var(--life-accent); }
+.time-list-life-habit .time-list-life-chip-label { font-size: 13px; font-weight: 600; }
+.time-list-life-chip-caption { color: var(--text-muted); font-size: 10px; font-weight: 400; }
+.time-list-life-chip-mark { display: grid; place-items: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1px solid var(--background-modifier-border); border-radius: 50%; margin-left: auto; }
+.time-list-life-chip-mark svg { width: 11px; height: 11px; }
+.time-list-life-habit.is-active .time-list-life-chip-mark { background: transparent; border-color: var(--life-accent); color: var(--life-accent); }
+.time-list-life-habit-actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; padding-top: 10px; }
+.time-list-life-section button.time-list-life-add { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; height: auto; padding: 4px 0; background: transparent; border: 0; box-shadow: none; color: var(--life-accent); font-size: 11px; }
+.time-list-life-add svg { width: 13px; height: 13px; }
+.time-list-life-manage { flex: 1; min-width: 95px; color: var(--text-muted); font-size: 11px; }
+.time-list-life-manage summary { cursor: pointer; width: fit-content; }
+.time-list-life-manage[open] { flex-basis: 100%; }
+.time-list-life-manage > :not(summary) { margin-top: 10px; }
+.time-list-life-tap-hint { font-size: 10px; margin-top: 4px; }
+.time-list-life-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--text-error); border-radius: 8px; color: var(--text-error); font-size: 12px; }
+.time-list-life-section .time-list-metrics--life { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border-radius: 12px; overflow: hidden; background: transparent; }
+.time-list-life-section .time-list-metric { border: 0; border-radius: 0; padding: 14px; min-height: 0; }
+.time-list-life-section .time-list-metric-head { font-size: 11px; margin-bottom: 8px; }
+.time-list-life-section .time-list-metric strong { font-size: 21px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.time-list-life-section .time-list-life-summary-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.time-list-life-section .time-list-life-month-toolbar { display: grid; grid-template-columns: 28px minmax(0, 1fr) 56px; gap: 4px; margin: 0; }
+.time-list-life-month-toolbar .time-list-inline-actions { gap: 0; flex-wrap: nowrap; }
+.time-list-life-month-toolbar .time-list-icon-button { width: 28px; min-width: 28px; height: 28px; }
+.time-list-life-month-toolbar .time-list-calendar-title { gap: 5px; justify-content: center; font-size: 12px; }
+.time-list-life-month-toolbar .time-list-calendar-title > .time-list-inline-icon { display: none; }
+.time-list-life-section .time-list-life-breakdown-card { border-radius: 10px; }
+.time-list-life-section .time-list-life-summary-row > span { overflow-wrap: anywhere; }
+.time-list-life-habits > .time-list-life-hint { overflow-wrap: anywhere; }
+.theme-dark .time-list-life-section { color-scheme: dark; }
+
+@container (min-width: 580px) {
+  .time-list-life-habit-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .time-list-life-section .time-list-metrics--life { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .time-list-life-sleep-cell button.time-list-life-chip { flex-direction: row; }
+}
+
+@container (max-width: 340px) {
+  .time-list-life-section .time-list-life-checkin,
+  .time-list-life-section .time-list-life-month { padding: 14px; }
+  .time-list-life-states { gap: 8px; }
+  .time-list-life-states > .time-list-life-choice-row { padding: 9px 6px; }
+  .time-list-life-states .time-list-life-chips { gap: 2px; }
+  .time-list-life-states button.time-list-life-chip { padding: 6px 3px; }
+  .time-list-life-section button.time-list-life-habit { padding: 12px 8px; gap: 6px; }
+  .time-list-life-habit .time-list-life-chip-icon { width: 24px; height: 28px; }
+  .time-list-life-save-status { font-size: 10px; }
+  .time-list-life-sleep-grid { gap: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .time-list-life-section button.time-list-life-chip { transition: none; }
+}
+
+.time-list-life-details {
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 10px;
+}
+
+.time-list-life-details > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.time-list-life-details > :not(summary) {
+  margin-top: 12px;
+}
+
 .time-list-life-meal-row select {
   width: 100%;
   min-width: 0;
