@@ -18,7 +18,7 @@ vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
 module.exports.helpers = { normalizeTask, parseDailyNoteTasks, replaceDailyNoteTaskBlock, buildLifeRecordBlock,
   replaceLifeRecordBlock, parseLifeRecordBlock, replaceDiaryRecordBlock, parseDiaryRecordBlock,
-  parseDailyRuntime, replaceDailyRuntime, buildLifeSummary, todayKey };`, context);
+  parseDailyRuntime, replaceDailyRuntime, buildLifeSummary, todayKey, shiftDateKey };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -93,6 +93,60 @@ test("固定打卡文件读取列表，勾选只写日记，文件外部修改�
   env.plugin.settings.lifeCheckinFile = "";
   await env.plugin.loadLifeCheckinOptions();
   assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["旧选项"]);
+});
+
+test("昨天保存中切换今天继续打卡，各自写入正确文件并保留日记正文", async () => {
+  const yesterday = h.shiftDateKey(date, -1);
+  const yesterdayPath = `Daily/${yesterday}.md`;
+  const todayNote = taskNote([task()]);
+  const yesterdayNote = `# ${yesterday}\n\n昨天的正文\n`;
+  const env = await ready(setup({ [dailyPath]: todayNote, [yesterdayPath]: yesterdayNote }));
+  const process = env.plugin.app.vault.process;
+  let release, entered;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const started = new Promise((resolve) => { entered = resolve; });
+  env.plugin.app.vault.process = async (file, update) => {
+    if (file.path === yesterdayPath) { entered(); await gate; }
+    return process(file, update);
+  };
+  env.plugin.selectLifeDate(yesterday);
+  const first = env.plugin.updateLifeCheckin(yesterday, (record) => { record.footBath = true; record.mood = "low"; });
+  await started;
+  env.plugin.selectLifeDate(date);
+  const second = env.plugin.updateLifeCheckin(date, (record) => { record.exercised = true; record.mood = "high"; });
+  release();
+  await Promise.all([first, second]);
+  const previous = h.parseLifeRecordBlock(env.files.get(yesterdayPath), yesterday);
+  const current = h.parseLifeRecordBlock(env.files.get(dailyPath), date);
+  assert.equal(previous.footBath, true);
+  assert.equal(previous.mood, "low");
+  assert.equal(previous.exercised, null);
+  assert.equal(current.exercised, true);
+  assert.equal(current.mood, "high");
+  assert.equal(current.footBath, false);
+  assert.ok(env.files.get(yesterdayPath).startsWith(yesterdayNote));
+  assert.ok(env.files.get(dailyPath).startsWith(todayNote));
+  assert.equal(env.plugin.lifeDrafts.size, 0);
+});
+
+test("补记不存在的日期会创建对应日记，写入失败草稿留在原日期", async () => {
+  const oldDate = "2024-02-29";
+  const env = await ready(setup({ [dailyPath]: taskNote([task()]) }));
+  env.plugin.selectLifeDate(oldDate);
+  const process = env.plugin.app.vault.process;
+  env.plugin.app.vault.process = async () => { throw new Error("disk unavailable"); };
+  await env.plugin.updateLifeCheckin(oldDate, (record) => { record.checkins = ["阅读"]; });
+  const key = env.plugin.diaryDraftKey(oldDate);
+  assert.match(env.plugin.lifeDrafts.get(key).error, /disk unavailable/);
+  env.plugin.selectLifeDate(date);
+  assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), []);
+  env.plugin.app.vault.process = process;
+  env.plugin.selectLifeDate(oldDate);
+  await env.plugin.saveLifeCheckin(oldDate, key, env.plugin.lifeDrafts.get(key));
+  const target = env.plugin.findDailyNoteFile(oldDate);
+  assert.ok(target.path.endsWith("2024/02/2024-02-29.md"));
+  assert.deepEqual(plain(h.parseLifeRecordBlock(env.files.get(target.path), oldDate).checkins), ["阅读"]);
+  assert.equal(h.parseLifeRecordBlock(env.files.get(dailyPath), date), null);
 });
 
 test("启动只从文件读取业务记录，旧插件数据先独立备份，设置文件不再存业务数据", async () => {

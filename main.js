@@ -298,6 +298,8 @@ class DailyTimeListPlugin extends Plugin {
     this.summaryMonth = monthKey(todayKey());
     this.analysisMonth = monthKey(todayKey());
     this.lifeMonth = monthKey(todayKey());
+    this.lifeDate = "";
+    this.lifeChartTab = "checkins";
     this.diaryDate = todayKey();
     this.diaryDrafts = new Map();
     this.lifeDrafts = new Map();
@@ -891,26 +893,39 @@ class DailyTimeListPlugin extends Plugin {
   renderLife(wrapper) {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-life-section" });
     const today = todayKey();
-    const lifeKey = this.diaryDraftKey(today);
+    const date = this.lifeDate || today;
+    const lifeKey = this.diaryDraftKey(date);
     const draft = this.lifeDrafts.get(lifeKey);
-    const record = draft || this.getLifeRecord(today);
+    const record = draft || this.getLifeRecord(date);
     const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
     const head = checkin.createDiv({ cls: "time-list-life-heading" });
     const emblem = head.createDiv({ cls: "time-list-life-emblem" });
     appendInlineIcon(emblem, "heart-pulse");
     const heading = head.createDiv({ cls: "time-list-life-heading-text" });
-    heading.createSpan({ cls: "time-list-life-date", text: `${Number(today.slice(5, 7))} 月 ${Number(today.slice(8))} 日 · 今天` });
+    heading.createSpan({ cls: "time-list-life-date", text: date === today ? "今天" : date === shiftDateKey(today, -1) ? "昨天" : "补记" });
     heading.createEl("h3", { text: "生活打卡" });
     const saved = !draft && this.lifeSavedFeedback?.key === lifeKey && this.lifeSavedFeedback.until > Date.now();
-    const status = head.createDiv({ cls: `time-list-life-save-status${draft?.error ? " is-error" : saved ? " is-saved" : ""}`, attr: { role: "status", "aria-live": "polite" } });
-    appendInlineIcon(status, draft?.error ? "circle-alert" : draft?.saving ? "loader-circle" : saved ? "circle-check" : "cloud-check");
-    status.createSpan({ text: draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : saved ? "已记录" : "自动保存" });
-    checkin.createDiv({ cls: "time-list-life-intro", text: "照顾好自己，从今天的小事开始。" });
-    const update = (change) => this.updateLifeCheckin(today, change);
+    if (draft || saved) {
+      const status = head.createDiv({ cls: `time-list-life-save-status${draft?.error ? " is-error" : saved ? " is-saved" : ""}`, attr: { role: "status", "aria-live": "polite" } });
+      appendInlineIcon(status, draft?.error ? "circle-alert" : draft?.saving ? "loader-circle" : "circle-check");
+      status.createSpan({ text: draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : "已记录" });
+    }
+    const dateNav = checkin.createDiv({ cls: "time-list-life-date-nav" });
+    addIconButton(dateNav, "chevron-left", "前一天打卡", () => this.selectLifeDate(shiftDateKey(date, -1)));
+    const dateInput = dateNav.createEl("input", { attr: { type: "date", "aria-label": "打卡日期", max: today } });
+    dateInput.value = date;
+    dateInput.addEventListener("change", () => {
+      if (!dateInput.checkValidity() || !this.selectLifeDate(dateInput.value)) dateInput.value = date;
+    });
+    const nextDay = addIconButton(dateNav, "chevron-right", "后一天打卡", () => this.selectLifeDate(shiftDateKey(date, 1)));
+    nextDay.disabled = date >= today;
+    dateNav.createEl("button", { text: "昨天", attr: { type: "button", "aria-label": "补记昨天" } }).addEventListener("click", () => this.selectLifeDate(shiftDateKey(todayKey(), -1)));
+    dateNav.createEl("button", { text: "今天", attr: { type: "button", "aria-label": "回到今天打卡" } }).addEventListener("click", () => this.selectLifeDate(todayKey()));
+    const update = (change) => this.updateLifeCheckin(date, change);
     const states = checkin.createDiv({ cls: "time-list-life-states" });
-    this.renderLifeChoices(states, "今天精力", record.energy, [["low", "低"], ["medium", "中"], ["high", "高"]], (value) => update((next) => { next.energy = value; }));
-    this.renderLifeChoices(states, "今天心情", record.mood, [["low", "差"], ["medium", "普通"], ["high", "好"]], (value) => update((next) => { next.mood = value; }));
-    const names = this.getLifeCheckinOptions();
+    this.renderLifeChoices(states, "精力", record.energy, [["low", "低"], ["medium", "中"], ["high", "高"]], (value) => update((next) => { next.energy = value; }));
+    this.renderLifeChoices(states, "心情", record.mood, [["low", "差"], ["medium", "普通"], ["high", "好"]], (value) => update((next) => { next.mood = value; }));
+    const names = normalizeDailyCheckins([...this.getLifeCheckinOptions(), ...(date < today ? record.checkins : [])]);
     const checkinFile = normalizeFileInput(this.settings.lifeCheckinFile);
     const habitSection = checkin.createDiv({ cls: "time-list-life-habits" });
     const habitHead = habitSection.createDiv({ cls: "time-list-life-subhead" });
@@ -944,31 +959,28 @@ class DailyTimeListPlugin extends Plugin {
         await this.saveDailyCheckins([...normalizeDailyCheckins(this.settings.dailyCheckins), ...added]);
       }).open();
     });
-    if (names.length && !checkinFile) {
+    if (this.getLifeCheckinOptions().length && !checkinFile) {
       const manage = habitActions.createEl("details", { cls: "time-list-life-manage" });
       manage.createEl("summary", { text: "管理打卡项" });
       const list = manage.createDiv({ cls: "time-list-life-chips" });
-      for (const name of names) {
+      for (const name of this.getLifeCheckinOptions()) {
         list.createEl("button", { text: `移除 ${name}` }).addEventListener("click", () => this.saveDailyCheckins(normalizeDailyCheckins(this.settings.dailyCheckins).filter((item) => item !== name)));
       }
-      manage.createDiv({ cls: "time-list-life-hint", text: "移除后不再显示，已写入日记的历史记录会保留。" });
     }
-    habitSection.createDiv({ cls: "time-list-life-hint time-list-life-tap-hint", text: "点一下完成，再点一下撤销" });
-    if (checkinFile) habitSection.createDiv({ cls: `time-list-life-hint${this.lifeCheckinFileError ? " time-list-life-error" : ""}`, text: this.lifeCheckinFileError || `选项来自 ${checkinFile}` });
+    if (checkinFile && this.lifeCheckinFileError) habitSection.createDiv({ cls: "time-list-life-error", attr: { role: "alert" }, text: this.lifeCheckinFileError });
     if (draft?.error) {
       const error = checkin.createDiv({ cls: "time-list-life-error", attr: { role: "alert" }, text: `未保存：${draft.error}` });
-      error.createEl("button", { text: "重试保存" }).addEventListener("click", () => this.saveLifeCheckin(today, lifeKey, draft));
+      error.createEl("button", { text: "重试保存" }).addEventListener("click", () => this.saveLifeCheckin(date, lifeKey, draft));
     }
 
     const routine = checkin.createDiv({ cls: "time-list-life-routine" });
     const routineHead = routine.createDiv({ cls: "time-list-life-subhead" });
     routineHead.createEl("strong", { text: "作息与三餐" });
-    routineHead.createSpan({ cls: "time-list-life-hint", text: "好好睡觉，按时吃饭" });
     const sleep = routine.createDiv({ cls: "time-list-life-sleep-grid" });
     const night = sleep.createDiv({ cls: "time-list-life-sleep-cell" });
-    this.renderLifeChoices(night, "昨晚熬夜了吗", record.lateNight, [[false, "没有熬夜"], [true, "熬夜了"]], (value) => update((next) => { next.lateNight = value; }), null);
+    this.renderLifeChoices(night, date === today ? "昨晚熬夜了吗" : `${Number(shiftDateKey(date, -1).slice(5, 7))}/${Number(shiftDateKey(date, -1).slice(8))} 晚熬夜了吗`, record.lateNight, [[false, "没有熬夜"], [true, "熬夜了"]], (value) => update((next) => { next.lateNight = value; }), null);
     const morning = sleep.createDiv({ cls: "time-list-life-sleep-cell" });
-    this.renderLifeChoices(morning, "今天早起了吗", record.earlyRise, [[true, "早起了"], [false, "没有早起"]], (value) => update((next) => { next.earlyRise = value; }), null);
+    this.renderLifeChoices(morning, date === today ? "今天早起了吗" : "当天早起了吗", record.earlyRise, [[true, "早起了"], [false, "没有早起"]], (value) => update((next) => { next.earlyRise = value; }), null);
     const meals = routine.createDiv({ cls: "time-list-life-meals" });
     LIFE_MEALS.forEach(([key, label]) => {
       const meal = record.meals[key];
@@ -998,94 +1010,119 @@ class DailyTimeListPlugin extends Plugin {
       this.lifeMonth = monthKey(todayKey());
       this.render();
     });
-    addIconButton(right, "chevron-right", "下个月", () => {
+    const nextMonth = addIconButton(right, "chevron-right", "下个月", () => {
       this.lifeMonth = shiftMonthKey(this.lifeMonth, 1);
       this.render();
     });
+    nextMonth.disabled = this.lifeMonth >= monthKey(today);
 
-    const summary = buildLifeSummary(this.getLifeRecordsForMonth(this.lifeMonth, true), this.lifeMonth);
-    const metrics = monthCard.createDiv({ cls: "time-list-metrics time-list-metrics--life" });
-    this.renderMetricCard(metrics, "打卡天数", `${summary.recordDays} 天`, "calendar-check");
-    this.renderMetricCard(metrics, "运动天数", `${summary.exerciseDays} 天`, "dumbbell");
-    this.renderMetricCard(metrics, "泡脚天数", `${summary.footBathDays} 天`, "droplets");
-    this.renderMetricCard(metrics, "熬夜天数", `${summary.lateSleepDays} 天`, "moon");
-    const moreStats = monthCard.createEl("details", { cls: "time-list-life-details time-list-life-more-stats" });
-    moreStats.open = Boolean(this.lifeStatsOpen);
-    moreStats.addEventListener("toggle", () => { this.lifeStatsOpen = moreStats.open; });
-    moreStats.createEl("summary", { text: "查看详细统计" });
-    const detailMetrics = moreStats.createDiv({ cls: "time-list-metrics time-list-metrics--life" });
-    this.renderMetricCard(detailMetrics, "早起天数", `${summary.earlyWakeDays} 天`, "sunrise");
-    this.renderMetricCard(detailMetrics, "三餐记全", `${summary.fullMealRecordDays} 天`, "utensils-crossed");
+    this.renderLifeOverview(monthCard, date);
+  }
 
-    const breakdown = moreStats.createDiv({ cls: "time-list-life-summary-grid" });
-    this.renderLifeBreakdownCard(breakdown, "每日打卡", "check", Object.entries(summary.checkinCounts).map(([label, count]) => ({ label, count, total: summary.recordDays, unit: "天" })), "还没有自定义打卡记录。");
-    this.renderLifeBreakdownCard(
-      breakdown,
-      "状态分布",
-      "activity",
-      [
-        ...LIFE_LEVEL_SUMMARY.map(([key, label]) => ({
-          label: `精力${label}`,
-          count: summary.energyCounts[key],
-          total: summary.energyDays,
-          unit: "天",
-        })),
-        ...[["high", "好"], ["medium", "普通"], ["low", "差"]].map(([key, label]) => ({
-          label: `心情${label}`,
-          count: summary.moodCounts[key],
-          total: summary.moodDays,
-          unit: "天",
-        })),
-      ],
-      "还没有精力或心情记录。",
-      summary.energyDays || summary.moodDays ? `平均精力 ${formatLifeScore(summary.averageEnergyScore)} · 平均心情 ${formatLifeScore(summary.averageMoodScore)}` : "",
-    );
-    this.renderLifeBreakdownCard(
-      breakdown,
-      "就餐方式",
-      "utensils-crossed",
-      [
-        ...LIFE_MEAL_SUMMARY.map(([key, label]) => ({
-          label,
-          count: summary.mealCounts[key],
-          total: summary.trackedMeals,
-          unit: "餐",
-        })),
-        {
-          label: "未吃",
-          count: summary.mealCounts.skip,
-          total: summary.trackedMeals,
-          unit: "餐",
-        },
-      ],
-      "这个月还没有三餐记录。",
-      summary.trackedMeals ? `共记录 ${summary.trackedMeals} 餐` : "",
-    );
-    this.renderLifeBreakdownCard(
-      breakdown,
-      "饮食感受",
-      "chef-hat",
-      [
-        { label: "均衡", count: summary.mealQualityCounts.balanced, total: summary.trackedMealQualities, unit: "餐" },
-        { label: "重口", count: summary.mealQualityCounts.heavy, total: summary.trackedMealQualities, unit: "餐" },
-        { label: "应付", count: summary.mealQualityCounts.quick, total: summary.trackedMealQualities, unit: "餐" },
-      ],
-      "这个月还没有饮食感受记录。",
-      summary.trackedMealQualities ? `共记录 ${summary.trackedMealQualities} 次感受` : "",
-    );
-    this.renderLifeBreakdownCard(
-      breakdown,
-      "餐次记录",
-      "list-checks",
-      LIFE_MEALS.map(([key, label]) => ({
-        label,
-        count: summary.mealSlotCounts[key],
-        total: summary.recordDays,
-        unit: "天",
-      })),
-      "这个月还没有生活打卡。",
-      summary.recordDays ? `按 ${summary.recordDays} 个打卡日统计` : "",
-    );
+  selectLifeDate(date, reveal = false) {
+    if (!isValidLifeDate(date) || date > todayKey()) return false;
+    this.lifeDate = date === todayKey() ? "" : date;
+    this.lifeMonth = monthKey(date);
+    this.render();
+    if (reveal) this.view?.contentEl.querySelector(".time-list-life-checkin")?.scrollIntoView({ block: "start" });
+    return true;
+  }
+
+  renderLifeOverview(parent, selectedDate) {
+    const today = todayKey();
+    const records = this.getLifeRecordsForMonth(this.lifeMonth, true).filter((record) => record.date <= today);
+    const summary = buildLifeSummary(records, this.lifeMonth);
+    const days = buildLifeChartDays(records, this.lifeMonth, today);
+    const allRecords = Object.entries(this.state.lifeRecords || {}).map(([date, record]) => ({ ...record, date }));
+    const streak = calculateLifeStreak(allRecords, today);
+    const week = calculateLifeWeekRate(allRecords, today);
+    const quickStats = parent.createDiv({ cls: "time-list-life-overview-stats" });
+    this.renderMetricCard(quickStats, "连续打卡", `${streak} 天`, "flame");
+    this.renderMetricCard(quickStats, "本周完成率", `${week.completed} / ${week.total} 天`, "calendar-check");
+    quickStats.createDiv({ cls: "time-list-life-week-progress", attr: { role: "img", "aria-label": `本周完成率 ${week.percent}%` } }).createDiv({ cls: "time-list-life-week-progress-fill", attr: { style: `width:${week.percent}%` } });
+    const activeTab = this.lifeChartTab || "checkins";
+    const tabs = parent.createDiv({ cls: "time-list-life-chart-tabs", attr: { role: "tablist", "aria-label": "概览图表" } });
+    for (const [key, label] of [["checkins", "打卡"], ["states", "精力心情"], ["meals", "饮食"]]) {
+      const tab = tabs.createEl("button", { text: label, cls: activeTab === key ? "is-active" : "", attr: { type: "button", role: "tab", "aria-selected": String(activeTab === key) } });
+      tab.addEventListener("click", () => { this.lifeChartTab = key; this.render(); });
+    }
+    const panel = parent.createDiv({ cls: `time-list-life-chart-panel time-list-life-chart-panel--${activeTab}`, attr: { role: "tabpanel", "aria-label": { checkins: "打卡图表", states: "精力心情图表", meals: "饮食图表" }[activeTab] } });
+    if (activeTab === "states") {
+      this.renderLifeTrend(panel, days, "energy", "精力", ["低", "中", "高"]);
+      this.renderLifeTrend(panel, days, "mood", "心情", ["差", "普通", "好"]);
+      return;
+    }
+    if (activeTab === "meals") {
+      this.renderLifeDonut(panel, "就餐方式", LIFE_MEAL_SOURCES.filter(([key]) => key).map(([key, label]) => ({ label, count: summary.mealCounts[key] })), "餐");
+      this.renderLifeDonut(panel, "饮食感受", LIFE_MEAL_QUALITIES.filter(([key]) => key).map(([key, label]) => ({ label, count: summary.mealQualityCounts[key] })), "次");
+      return;
+    }
+    const calendar = panel.createDiv({ cls: "time-list-life-calendar-chart" });
+    const head = calendar.createDiv({ cls: "time-list-life-subhead" });
+    head.createEl("strong", { text: "打卡日历" });
+    head.createSpan({ cls: "time-list-life-chart-note", text: `已记录 ${days.filter((day) => day.hasRecord).length} / ${days.filter((day) => !day.future).length} 天` });
+    const grid = calendar.createDiv({ cls: "time-list-life-calendar-grid", attr: { role: "group", "aria-label": "点击日期查看或补记" } });
+    for (const weekday of WEEKDAY_SHORT) grid.createSpan({ cls: "time-list-life-weekday", text: weekday, attr: { "aria-hidden": "true" } });
+    const offset = (parseDateKey(days[0].date).getDay() + 6) % 7;
+    for (let i = 0; i < offset; i++) grid.createSpan({ attr: { "aria-hidden": "true" } });
+    for (const day of days) {
+      const label = `${day.date}，${day.future ? "尚未到来" : day.hasRecord ? "有记录，点击查看" : "未记录，点击补记"}`;
+      const button = grid.createEl("button", { cls: `time-list-life-calendar-day${day.hasRecord ? " has-record" : ""}${day.date === selectedDate ? " is-selected" : ""}`, attr: { type: "button", "aria-label": label, "aria-pressed": String(day.date === selectedDate), "aria-current": day.date === today ? "date" : "false", title: label } });
+      button.createSpan({ text: String(Number(day.date.slice(8))) });
+      button.createSpan({ cls: "time-list-life-calendar-dot", attr: { "aria-hidden": "true" } });
+      button.disabled = day.future;
+      button.addEventListener("click", () => this.selectLifeDate(day.date, true));
+    }
+    calendar.createDiv({ cls: "time-list-life-chart-note", text: "● 有记录 · 点击日期补记" });
+    const rows = [
+      { label: "运动", count: summary.exerciseDays },
+      { label: "泡脚", count: summary.footBathDays },
+      { label: "早起", count: summary.earlyWakeDays },
+      { label: "熬夜", count: summary.lateSleepDays, warning: true },
+      ...normalizeDailyCheckins([...this.getLifeCheckinOptions(), ...Object.keys(summary.checkinCounts)]).map((label) => ({ label, count: summary.checkinCounts[label] || 0 })),
+    ];
+    const ranking = panel.createDiv({ cls: "time-list-life-bar-chart" });
+    ranking.createEl("strong", { text: "打卡天数" });
+    const maximum = Math.max(1, ...rows.map((row) => row.count));
+    for (const row of rows) {
+      const bar = ranking.createDiv({ cls: `time-list-life-chart-bar-row${row.warning ? " is-warning" : ""}` });
+      bar.createSpan({ cls: "time-list-life-chart-bar-label", text: row.label });
+      const track = bar.createDiv({ cls: "time-list-life-chart-bar-track", attr: { role: "img", "aria-label": `${row.label} ${row.count} 天` } });
+      track.createDiv({ cls: "time-list-life-chart-bar-fill", attr: { style: `width:${row.count / maximum * 100}%` } });
+      bar.createSpan({ text: `${row.count} 天` });
+    }
+    if (summary.lateSleepDays) ranking.createDiv({ cls: "time-list-life-chart-note", text: "熬夜按实际那一晚归日" });
+  }
+
+  renderLifeTrend(parent, days, key, title, labels) {
+    const chart = parent.createDiv({ cls: `time-list-life-trend time-list-life-trend--${key}` });
+    chart.createEl("strong", { text: title });
+    const points = days.map((day) => ({ date: day.date, value: day[key] }));
+    if (!points.some((point) => point.value !== null)) {
+      chart.createDiv({ cls: "time-list-life-chart-empty", text: `本月还没有${title}记录` });
+      return;
+    }
+    chart.createDiv({ cls: "time-list-life-trend-svg" }).innerHTML = renderLifeTrendSvg(points, title, labels);
+  }
+
+  renderLifeDonut(parent, title, rows, unit) {
+    const chart = parent.createDiv({ cls: "time-list-life-donut-chart" });
+    chart.createEl("strong", { text: title });
+    const total = rows.reduce((sum, row) => sum + row.count, 0);
+    if (!total) {
+      chart.createDiv({ cls: "time-list-life-chart-empty", text: `本月还没有${title}记录` });
+      return;
+    }
+    const layout = chart.createDiv({ cls: "time-list-life-donut-layout" });
+    layout.createDiv({ cls: "time-list-life-donut-svg" }).innerHTML = renderLifeDonutSvg(rows, title, unit);
+    const legend = layout.createDiv({ cls: "time-list-life-donut-legend" });
+    rows.forEach((row, index) => {
+      if (!row.count) return;
+      const item = legend.createDiv({ cls: "time-list-life-donut-key" });
+      item.createSpan({ cls: "time-list-life-donut-swatch", attr: { style: `color:var(--life-series-${index % 5})`, "aria-hidden": "true" } });
+      item.createSpan({ text: row.label });
+      item.createSpan({ text: `${row.count}${unit} · ${Math.round(row.count / total * 100)}%` });
+    });
   }
 
   renderLifeChip(parent, label, active, onClick, options = {}) {
@@ -1100,7 +1137,6 @@ class DailyTimeListPlugin extends Plugin {
     const copy = button.createSpan({ cls: "time-list-life-chip-copy" });
     copy.createSpan({ cls: "time-list-life-chip-label", text: label });
     if (options.tile) {
-      copy.createSpan({ cls: "time-list-life-chip-caption", text: active ? "已完成" : "点击打卡" });
       const mark = button.createSpan({ cls: "time-list-life-chip-mark", attr: { "aria-hidden": "true" } });
       if (active) appendInlineIcon(mark, "check");
     }
@@ -1113,12 +1149,13 @@ class DailyTimeListPlugin extends Plugin {
     row.createSpan({ cls: "time-list-life-choice-label", text: label });
     const choices = row.createDiv({ cls: "time-list-life-chips" });
     const icons = {
-      今天精力: { low: "battery-low", medium: "battery-medium", high: "battery-full" },
-      今天心情: { low: "frown", medium: "meh", high: "smile" },
+      精力: { low: "battery-low", medium: "battery-medium", high: "battery-full" },
+      心情: { low: "frown", medium: "meh", high: "smile" },
       昨晚熬夜了吗: { false: "moon", true: "moon-star" },
       今天早起了吗: { true: "sunrise", false: "sun" },
     };
-    for (const [key, text] of options) this.renderLifeChip(choices, text, value === key, () => onChange(value === key ? empty : key), { icon: icons[label]?.[key] });
+    const iconOptions = icons[label] || (label.endsWith("熬夜了吗") ? icons.昨晚熬夜了吗 : label.endsWith("早起了吗") ? icons.今天早起了吗 : {});
+    for (const [key, text] of options) this.renderLifeChip(choices, text, value === key, () => onChange(value === key ? empty : key), { icon: iconOptions[key] });
   }
 
   getLifeCheckinOptions() {
@@ -1207,10 +1244,7 @@ class DailyTimeListPlugin extends Plugin {
       // Update only the status so the timeout never interrupts a click or typing.
       const status = this.view?.contentEl.querySelector(".time-list-life-save-status.is-saved");
       if (!status) return;
-      status.classList.remove("is-saved");
-      status.empty();
-      appendInlineIcon(status, "cloud-check");
-      status.createSpan({ text: "自动保存" });
+      status.remove();
     }, 2200);
   }
 
@@ -3474,6 +3508,89 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     },
     meals,
   });
+}
+
+function isValidLifeDate(date) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) && toDateKey(parseDateKey(date)) === date;
+}
+
+function buildLifeChartDays(records, month, today = todayKey()) {
+  const byDate = new Map(normalizeLifeRecordList(records).map((record) => [record.date, record]));
+  return getDatesInMonth(month).map((date) => {
+    const record = date <= today ? byDate.get(date) : null;
+    return {
+      date, future: date > today, hasRecord: Boolean(record),
+      energy: record?.energy ? lifeLevelScore(record.energy) : null,
+      mood: record?.mood ? lifeLevelScore(record.mood) : null,
+    };
+  });
+}
+
+function calculateLifeStreak(records, today = todayKey()) {
+  const dates = new Set(normalizeLifeRecordList(records).map((record) => record.date));
+  let streak = 0;
+  let cursor = today;
+  while (dates.has(cursor)) {
+    streak += 1;
+    cursor = shiftDateKey(cursor, -1);
+  }
+  return streak;
+}
+
+function calculateLifeWeekRate(records, today = todayKey()) {
+  const dates = new Set(normalizeLifeRecordList(records).map((record) => record.date));
+  const total = 7;
+  let completed = 0;
+  for (let index = 0; index < total; index += 1) {
+    if (dates.has(shiftDateKey(today, -index))) completed += 1;
+  }
+  return { completed, total, percent: total ? Math.round(completed / total * 100) : 0 };
+}
+
+function renderLifeTrendSvg(points, title, labels) {
+  const width = 320, height = 136;
+  const left = 36, right = 306, top = 18, bottom = 102;
+  const x = (index) => left + (right - left) * index / Math.max(1, points.length - 1);
+  const y = (value) => bottom - (value - 1) * (bottom - top) / 2;
+  const paths = [];
+  const dots = [];
+  let segment = "";
+  const descriptions = [];
+  points.forEach((point, index) => {
+    if (![1, 2, 3].includes(point.value)) {
+      if (segment) paths.push(segment);
+      segment = "";
+      return;
+    }
+    const px = x(index).toFixed(2), py = y(point.value).toFixed(2);
+    segment += `${segment ? " L" : "M"}${px},${py}`;
+    const description = `${point.date}：${labels[point.value - 1]}`;
+    descriptions.push(description);
+    dots.push(`<circle cx="${px}" cy="${py}" r="3.2" fill="currentColor"><title>${escapeHtml(description)}</title></circle>`);
+  });
+  if (segment) paths.push(segment);
+  const axes = labels.map((label, index) => `<line x1="${left}" x2="${right}" y1="${y(index + 1)}" y2="${y(index + 1)}" class="time-list-life-svg-grid"/><text x="26" y="${y(index + 1) + 4}" text-anchor="end" class="time-list-life-svg-label">${escapeHtml(label)}</text>`).join("");
+  const ticks = [...new Set([0, 7, 14, 21, points.length - 1])].filter((index) => index >= 0 && index < points.length);
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(`${title}每日变化。空白表示未记录。${descriptions.join('；')}`)}">
+    ${axes}${ticks.map((index) => `<text x="${x(index)}" y="126" text-anchor="middle" class="time-list-life-svg-label">${Number(points[index].date.slice(8))}日</text>`).join("")}
+    ${paths.map((path) => `<path d="${path}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`).join("")}${dots.join("")}
+  </svg>`;
+}
+
+function renderLifeDonutSvg(rows, title, unit) {
+  const total = rows.reduce((sum, row) => sum + Math.max(0, Number(row.count) || 0), 0);
+  if (!total) return "";
+  const circumference = 2 * Math.PI * 46;
+  const gap = rows.filter((row) => row.count > 0).length > 1 ? 2 : 0;
+  let offset = 0;
+  const arcs = rows.map((row, index) => {
+    const count = Math.max(0, Number(row.count) || 0);
+    const length = count / total * circumference;
+    const arc = count ? `<circle cx="66" cy="66" r="46" fill="none" stroke="var(--life-series-${index % 5})" stroke-width="13" stroke-dasharray="${Math.max(0, length - gap)} ${circumference}" stroke-dashoffset="${-offset}" transform="rotate(-90 66 66)"><title>${escapeHtml(`${row.label} ${count}${unit}`)}</title></circle>` : "";
+    offset += length;
+    return arc;
+  }).join("");
+  return `<svg viewBox="0 0 132 132" role="img" aria-label="${escapeHtml(`${title}：${rows.map((row) => `${row.label}${row.count}${unit}`).join('，')}`)}">${arcs}<text x="66" y="65" text-anchor="middle" class="time-list-life-donut-total">${total}</text><text x="66" y="85" text-anchor="middle" class="time-list-life-svg-label">${escapeHtml(unit)}</text></svg>`;
 }
 
 function buildLifeSummary(records, month = "") {

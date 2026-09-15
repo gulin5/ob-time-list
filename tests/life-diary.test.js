@@ -13,7 +13,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
-module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock };`, context);
+module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -270,7 +270,7 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   };
   const root = render();
   assert.equal(root.find((el) => el.tag === "select"), undefined);
-  assert.equal(root.find((el) => el.tag === "input" || el.tag === "textarea"), undefined);
+  assert.equal(root.find((el) => (el.tag === "input" && el.options.attr?.type !== "date") || el.tag === "textarea"), undefined);
   assert.equal(root.find((el) => el.options.text === "补充详情（可选）"), undefined);
   const routine = root.find((el) => el.options.cls === "time-list-life-routine");
   for (const label of ["昨晚熬夜了吗", "今天早起了吗", "早餐", "午餐", "晚餐"]) assert.ok(routine.find((el) => el.options.attr?.["aria-label"] === label));
@@ -320,4 +320,95 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   await click("自己做饭");
   assert.equal(quality(), undefined);
   assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
+});
+
+test("日期入口和图表日历都能补记，今天与昨天独立，拒绝未来或无效日期", async () => {
+  const plugin = new Plugin();
+  const today = h.todayKey();
+  const yesterday = h.shiftDateKey(today, -1);
+  plugin.settings = { dailyFolder: "Daily", dailyCheckins: [] };
+  plugin.state = { lifeRecords: { [today]: h.normalizeLifeRecord({ mood: "high" }), [yesterday]: h.normalizeLifeRecord({ checkins: ["旧选项"], mood: "low" }) } };
+  plugin.lifeDrafts = new Map();
+  plugin.lifeMonth = today.slice(0, 7);
+  plugin.render = () => {};
+  plugin.syncLifeRecordToDailyNote = async (date, record) => { plugin.state.lifeRecords[date] = h.normalizeLifeRecord(record); };
+  const render = () => { const root = new Element(); plugin.renderLife(root); return root; };
+  const button = (label) => render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label);
+  assert.equal(button("后一天打卡").disabled, true);
+  button("补记昨天").events.click();
+  assert.equal(plugin.lifeDate, yesterday);
+  assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "打卡日期").value, yesterday);
+  assert.equal(button("旧选项").options.attr["aria-pressed"], "true");
+  assert.equal(button("差").options.attr["aria-pressed"], "true");
+  await button("泡脚").events.click();
+  assert.equal(plugin.state.lifeRecords[yesterday].footBath, true);
+  assert.equal(plugin.state.lifeRecords[today].footBath, false);
+  button("回到今天打卡").events.click();
+  assert.equal(button("好").options.attr["aria-pressed"], "true");
+  assert.equal(plugin.selectLifeDate(h.shiftDateKey(today, 1)), false);
+  assert.equal(plugin.selectLifeDate("2026-02-30"), false);
+  const dateInput = render().find((el) => el.options.attr?.["aria-label"] === "打卡日期");
+  dateInput.value = "2024-02-29";
+  dateInput.events.change();
+  assert.equal(plugin.lifeMonth, "2024-02");
+  assert.equal(plugin.lifeDate, "2024-02-29");
+  const day = render().find((el) => el.options.attr?.["aria-label"] === "2024-02-28，未记录，点击补记");
+  assert.ok(day);
+  day.events.click();
+  assert.equal(plugin.lifeDate, "2024-02-28");
+  await button("运动").events.click();
+  assert.equal(plugin.state.lifeRecords["2024-02-28"].exercised, true);
+});
+
+test("图表按月逐日呈现，漏记保持空白，未来记录不进入图表", () => {
+  const days = h.buildLifeChartDays([
+    { date: "2024-02-01", mood: "low" },
+    { date: "2024-02-03", energy: "high" },
+    { date: "2024-02-20", mood: "high" },
+    { date: "2024-03-01", footBath: true },
+  ], "2024-02", "2024-02-15");
+  assert.equal(days.length, 29);
+  assert.equal(days.filter((day) => day.hasRecord).length, 2);
+  assert.equal(days[0].mood, 1);
+  assert.equal(days[0].energy, null);
+  assert.equal(days[1].hasRecord, false);
+  assert.equal(days[1].mood, null);
+  assert.equal(days[2].energy, 3);
+  assert.equal(days[19].future, true);
+  assert.equal(days[19].hasRecord, false);
+  assert.equal(h.isValidLifeDate("2024-02-29"), true);
+  assert.equal(h.isValidLifeDate("2023-02-29"), false);
+});
+
+test("折线图不跨漏记日期连线，环形图安全处理空数据与完整占比", () => {
+  const svg = h.renderLifeTrendSvg([
+    { date: "2024-02-01", value: 1 },
+    { date: "2024-02-02", value: 2 },
+    { date: "2024-02-03", value: null },
+    { date: "2024-02-04", value: 3 },
+  ], "心情", ["差", "普通", "好"]);
+  assert.equal((svg.match(/<path d=/g) || []).length, 2);
+  assert.equal((svg.match(/<circle /g) || []).length, 3);
+  assert.ok(svg.includes("2024-02-04：好"));
+  assert.equal(/NaN|Infinity/.test(svg), false);
+  assert.equal(h.renderLifeDonutSvg([{ label: "外卖", count: 0 }], "就餐方式", "餐"), "");
+  const donut = h.renderLifeDonutSvg([{ label: "自己做饭", count: 4 }, { label: "外卖", count: 0 }], "就餐方式", "餐");
+  assert.equal((donut.match(/<circle /g) || []).length, 1);
+  assert.ok(donut.includes("自己做饭 4餐"));
+  assert.equal(/NaN|Infinity/.test(donut), false);
+});
+
+test("连续打卡和本周完成率按今天倒推，断档后连续天数归零", () => {
+  const today = "2024-02-12"; // 周一
+  const records = [
+    { date: "2024-02-12", mood: "high" },
+    { date: "2024-02-11", footBath: true },
+    { date: "2024-02-10", exercised: true },
+    { date: "2024-02-08", mood: "low" },
+  ];
+  assert.equal(h.calculateLifeStreak(records, today), 3);
+  assert.deepEqual(plain(h.calculateLifeWeekRate(records, today)), { completed: 4, total: 7, percent: 57 });
+  assert.equal(h.calculateLifeStreak(records.filter((record) => record.date !== today), today), 0);
+  assert.deepEqual(plain(h.calculateLifeWeekRate([], today)), { completed: 0, total: 7, percent: 0 });
+  assert.equal(h.calculateLifeStreak([{ date: "2024-02-29", mood: "high" }], "2024-03-01"), 0);
 });
