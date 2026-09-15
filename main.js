@@ -906,10 +906,6 @@ class DailyTimeListPlugin extends Plugin {
     const checkinPage = section.createDiv({ cls: `time-list-life-page time-list-life-page--checkin${activePage === "checkin" ? " is-active" : ""}` });
     const checkin = checkinPage.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
     const head = checkin.createDiv({ cls: "time-list-life-heading" });
-    const emblem = head.createDiv({ cls: "time-list-life-emblem" });
-    appendInlineIcon(emblem, "heart-pulse");
-    const heading = head.createDiv({ cls: "time-list-life-heading-text" });
-    heading.createEl("h3", { text: "生活打卡" });
     const saved = !draft && this.lifeSavedFeedback?.key === lifeKey && this.lifeSavedFeedback.until > Date.now();
     if (draft || saved) {
       const status = head.createDiv({ cls: `time-list-life-save-status${draft?.error ? " is-error" : saved ? " is-saved" : ""}`, attr: { role: "status", "aria-live": "polite" } });
