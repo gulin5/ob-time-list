@@ -305,6 +305,12 @@
   gap: 18px;
 }
 
+.time-list-life-page-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--background-modifier-border); }
+.time-list-life-page-tabs button { height: auto; padding: 8px 2px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-muted); background: transparent; font-size: 13px; }
+.time-list-life-page-tabs button.is-active { border-bottom-color: var(--life-accent); color: var(--life-accent); font-weight: 650; }
+.time-list-life-page { display: none; }
+.time-list-life-page.is-active { display: block; }
+
 .time-list-life-section .time-list-life-checkin,
 .time-list-life-section .time-list-life-month {
   padding: 20px;

@@ -897,12 +897,18 @@ class DailyTimeListPlugin extends Plugin {
     const lifeKey = this.diaryDraftKey(date);
     const draft = this.lifeDrafts.get(lifeKey);
     const record = draft || this.getLifeRecord(date);
-    const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
+    const activePage = this.lifePage || "checkin";
+    const pageTabs = section.createDiv({ cls: "time-list-life-page-tabs", attr: { role: "tablist", "aria-label": "生活打卡页面" } });
+    for (const [key, label] of [["checkin", "打卡"], ["overview", "概览"]]) {
+      const tab = pageTabs.createEl("button", { text: label, cls: activePage === key ? "is-active" : "", attr: { type: "button", role: "tab", "aria-selected": String(activePage === key) } });
+      tab.addEventListener("click", () => { this.lifePage = key; this.render(); });
+    }
+    const checkinPage = section.createDiv({ cls: `time-list-life-page time-list-life-page--checkin${activePage === "checkin" ? " is-active" : ""}` });
+    const checkin = checkinPage.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
     const head = checkin.createDiv({ cls: "time-list-life-heading" });
     const emblem = head.createDiv({ cls: "time-list-life-emblem" });
     appendInlineIcon(emblem, "heart-pulse");
     const heading = head.createDiv({ cls: "time-list-life-heading-text" });
-    heading.createSpan({ cls: "time-list-life-date", text: date === today ? "今天" : date === shiftDateKey(today, -1) ? "昨天" : "补记" });
     heading.createEl("h3", { text: "生活打卡" });
     const saved = !draft && this.lifeSavedFeedback?.key === lifeKey && this.lifeSavedFeedback.until > Date.now();
     if (draft || saved) {
@@ -995,7 +1001,8 @@ class DailyTimeListPlugin extends Plugin {
       }
     });
 
-    const monthCard = section.createDiv({ cls: "time-list-summary-card time-list-life-month" });
+    const overviewPage = section.createDiv({ cls: `time-list-life-page time-list-life-page--overview${activePage === "overview" ? " is-active" : ""}` });
+    const monthCard = overviewPage.createDiv({ cls: "time-list-summary-card time-list-life-month" });
     const monthToolbar = monthCard.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar time-list-life-month-toolbar" });
     const left = monthToolbar.createDiv({ cls: "time-list-inline-actions" });
     addIconButton(left, "chevron-left", "上个月", () => {
