@@ -2247,22 +2247,31 @@ function renderTaskDetailLines(task) {
 function getTaskMetadataEditorRanges(markdown) {
   const lines = String(markdown).split("\n");
   let insideTaskCallout = false;
-  const taskLines = maskNonTaskLines(lines).map((line) => {
+  const managedRows = [];
+  const taskLines = maskNonTaskLines(lines).map((line, index) => {
     if (isTaskCalloutHeader(line)) {
       insideTaskCallout = true;
       return "";
     }
-    if (insideTaskCallout && /^>/.test(line)) return line.replace(/^>\s?/, "");
-    insideTaskCallout = false;
+    // A different callout starts a different region, even with no blank line.
+    if (/^>\s*\[!/.test(line)) insideTaskCallout = false;
+    if (insideTaskCallout && /^>/.test(line)) {
+      managedRows[index] = true;
+      return line.replace(/^>\s?/, "");
+    }
+    // Keep track through temporary blank lines inserted while editing.
+    // Masked code/frontmatter lines are not real blank lines.
+    if (lines[index].trim()) insideTaskCallout = false;
     return line;
   });
   const eligible = maskNonTaskLines(taskLines);
   const ranges = [];
   let offset = 0;
   lines.forEach((line, index) => {
-    if (isTimeListTaskLine(eligible[index])) {
-      const match = /[ \t]*<!--\s*time-list:([^\r\n]*?)\s*-->[ \t]*$/.exec(line);
-      if (match) {
+    // The editor's hiding rule must not depend on whether the visible task
+    // is complete: Enter, deletion and insertion can temporarily split it.
+    if (eligible[index] && (managedRows[index] || isTimeListTaskLine(eligible[index]))) {
+      for (const match of line.matchAll(/[ \t]*<!--\s*time-list:([^\r\n]*?)\s*-->/g)) {
         try {
           const metadata = parseTaskMetadata(match[0]);
           // Leave damaged records visible so they can be repaired in the file.

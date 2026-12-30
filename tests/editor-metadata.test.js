@@ -137,3 +137,39 @@ test("任务增删后隐藏范围更新，任务之外的正文保持原样", ()
   assert.equal(state.field(field).size, 0);
   assert.ok(state.doc.toString().startsWith("正文\n"));
 });
+
+
+test("任务注释不依赖正文完整，回车拆行或继续输入时仍隐藏", () => {
+  const field = h.createTaskMetadataEditorExtension();
+  const cases = [
+    ["> [!time-list-life] 任务清单 · 2026-09-08", "> - " + taskLine.slice(taskLine.indexOf("<!-- time-list:"))],
+    ["> [!time-list-life] 任务清单 · 2026-09-08", "> - 足弓足踝训练", "> " + taskLine.slice(taskLine.indexOf("<!-- time-list:"))],
+    ["> [!time-list-life] 任务清单 · 2026-09-08", "> - 足弓足踝训练", "", "> " + taskLine.slice(taskLine.indexOf("<!-- time-list:"))],
+    ["> [!time-list-life] 任务清单 · 2026-09-08", "> " + taskLine + " 继续输入"],
+  ];
+  for (const lines of cases) {
+    const source = lines.join("\n");
+    const state = EditorState.create({ doc: source, extensions: [editorLivePreviewField, field] });
+    assert.equal(state.field(field).size, 1, source);
+    assert.match(state.doc.sliceString(state.field(field).iter().from, state.field(field).iter().to), /<!-- time-list:/);
+    assert.equal(state.doc.toString(), source);
+    assert.equal(state.update({ effects: setPreview.of(false) }).state.field(field).size, 0);
+  }
+  for (const source of [
+    "> [!time-list-life] 日记 · 2026-09-08\n> " + taskLine,
+    "> [!time-list-life] 任务清单 · 2026-09-08\n> - 任务\n\n> [!note] 其他\n> " + taskLine,
+    "> [!time-list-life] 任务清单 · 2026-09-08\n> ```\n> " + taskLine + "\n> ```",
+    "> [!time-list-life] 任务清单 · 2026-09-08\n> <!-- time-list:{bad-json} -->",
+  ]) assert.equal(h.getTaskMetadataEditorRanges(source).length, 0, source);
+});
+
+test("任务清单内的正文被临时修改时，从行末追加内容不展示 JSON", () => {
+  const field = h.createTaskMetadataEditorExtension();
+  let state = EditorState.create({ doc, extensions: [editorLivePreviewField, field] });
+  const end = doc.indexOf("\n", doc.indexOf("<!-- time-list:"));
+  state = state.update({ changes: { from: end, insert: " 补充" } }).state;
+  assert.equal(state.field(field).size, 1);
+  const range = state.field(field).iter();
+  assert.ok(state.doc.sliceString(range.from, range.to).endsWith("-->"));
+  assert.equal(state.doc.sliceString(range.to, range.to + 3), " 补充");
+});
