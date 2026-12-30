@@ -342,3 +342,18 @@ test("文件正文的代码示例、属性和日记块不被识别或移除为�
   assert.ok(next.startsWith(content.trimEnd()));
   assert.equal(h.parseDailyNoteTasks(next, date).length, 1);
 });
+
+
+test("总结在未打开运动面板时也读取当天运动，删除记录后不显示旧缓存", async () => {
+  const model = require("../features/records/exercise-model");
+  const record = { id: "walk", project: "走路", minutes: 20, content: "", details: "", tags: ["户外"] };
+  const original = model.writeRecords("# 日记\n", [record]);
+  const env = await ready(setup({ [dailyPath]: original }));
+  assert.equal(env.plugin.exerciseUI, undefined);
+  assert.equal(env.plugin.summaryExercise.date, date);
+  assert.deepEqual(plain(env.plugin.summaryExercise.records), [record]);
+  assert.equal(env.files.get(dailyPath), original);
+  env.files.set(dailyPath, "# 日记\n");
+  await env.plugin.reloadFileState();
+  assert.deepEqual(plain(env.plugin.summaryExercise.records), []);
+});

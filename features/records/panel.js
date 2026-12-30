@@ -11,7 +11,6 @@ const SECTIONS = [
 function renderRecordsPanel(parent, selectedTab, onSelect, plugin, iconButton) {
   const selected = SECTIONS.find((section) => section.key === selectedTab) || SECTIONS[0];
   const panel = parent.createDiv({ cls: "time-list-records" });
-  panel.createEl("h3", { text: "记录" });
   const tabs = panel.createDiv({ cls: "time-list-records-tabs", attr: { role: "tablist", "aria-label": "记录类型" } });
   SECTIONS.forEach((section) => {
     const active = selected.key === section.key;

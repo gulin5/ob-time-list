@@ -82,7 +82,7 @@ function parseVisible(visible, previous) {
       records.push(current); field = null; continue;
     }
     if (current) {
-      const measurement = /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
+      const measurement = /^  - 指标 (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line) || /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
       if (measurement) {
         const value = options.numeric(measurement[2], "指标");
         (current.measurements ||= []).push({ name: unescapeText(measurement[1]), unit: unescapeText(measurement[3] || ""), value });

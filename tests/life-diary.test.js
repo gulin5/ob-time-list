@@ -287,7 +287,14 @@ test("生活界面合并作息与状态，饮食独立录入且保留原数据",
   assert.equal(groups.includes("time-list-life-routine"), false);
   await click("没有熬夜");
   await click("早起了");
-  await click("高");
+  await click("充沛");
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].energyLevel, "full");
+  assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "精力状态（选填）"), undefined);
+  await click("偏低");
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].energyLevel, "reduced");
+  await click("偏低");
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].energyLevel, "");
+  await click("充沛");
   for (const [label, key] of [["喜悦", "joy"], ["焦虑", "anxiety"], ["愤怒", "anger"]]) {
     await click(label);
     assert.deepEqual(plain(Object.values(plugin.state.lifeRecords)[0].emotions), [key]);
@@ -298,16 +305,18 @@ test("生活界面合并作息与状态，饮食独立录入且保留原数据",
   assert.deepEqual(plain(Object.values(plugin.state.lifeRecords)[0].emotions), ["anxiety"]);
   assert.equal(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "运动"), undefined);
   assert.equal(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "泡脚"), undefined);
-  assert.equal(render().find((el) => el.options.cls === "time-list-life-progress").options.text, "已完成 0 / 1");
+  assert.equal(render().find((el) => el.options.cls === "time-list-life-progress"), undefined);
   await click("阅读");
-  assert.equal(render().find((el) => el.options.cls === "time-list-life-progress").options.text, "已完成 1 / 1");
+  assert.equal(render().find((el) => el.options.cls === "time-list-life-progress"), undefined);
   assert.ok(render().find((el) => el.options.text === "已记录"));
   plugin.lifeSavedFeedback.until = Date.now() - 1;
   assert.equal(render().find((el) => el.options.text === "已记录"), undefined);
   const record = Object.values(plugin.state.lifeRecords)[0];
   assert.equal(record.lateNight, false);
   assert.equal(record.earlyRise, true);
-  assert.equal(record.energy, "high");
+  assert.equal(record.energy, "");
+  assert.equal(record.energyState, "");
+  assert.equal(record.energyLevel, "full");
   assert.equal(record.mood, "");
   assert.deepEqual(plain(record.emotions), ["anxiety"]);
   assert.equal(record.exercised, true);
@@ -355,12 +364,14 @@ test("日期入口和图表日历都能补记，今天与昨天独立，拒绝�
   assert.equal(plugin.lifeDate, yesterday);
   assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "打卡日期").value, yesterday);
   assert.equal(button("旧选项").options.attr["aria-pressed"], "true");
-  assert.ok(render().find((el) => el.options.text === "旧心情：差（原记录）"));
+  assert.equal(render().find((el) => el.options.text === "旧心情：差（原记录）"), undefined);
+  assert.equal(plugin.getLifeRecord(yesterday).mood, "low");
   await button("阅读").events.click();
   assert.deepEqual(plain(plugin.state.lifeRecords[yesterday].checkins), ["旧选项", "阅读"]);
   assert.deepEqual(plain(plugin.state.lifeRecords[today].checkins), []);
   button("回到今天打卡").events.click();
-  assert.ok(render().find((el) => el.options.text === "旧心情：好（原记录）"));
+  assert.equal(render().find((el) => el.options.text === "旧心情：好（原记录）"), undefined);
+  assert.equal(plugin.getLifeRecord(today).mood, "high");
   assert.equal(plugin.selectLifeDate(h.shiftDateKey(today, 1)), false);
   assert.equal(plugin.selectLifeDate("2026-02-30"), false);
   const dateInput = render().find((el) => el.options.attr?.["aria-label"] === "打卡日期");
@@ -431,6 +442,12 @@ test("单选情绪在日历格子内叠层显示，替换和取消时同步刷�
   assert.equal(badge(), undefined);
   await click("喜悦");
   assert.equal(badge().options.attr["data-emotion"], "joy");
+  const art = (element) => element.find((el) => el.options.cls === "time-list-emotion-animal");
+  const pickerFace = render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "喜悦");
+  assert.match(art(badge()).innerHTML, /<svg viewBox="0 0 32 32"/);
+  assert.equal(art(badge()).innerHTML, art(pickerFace).innerHTML);
+  const unique = new Set(["喜悦", "满足", "期待", "焦虑", "愤怒", "悲伤", "失望", "厌恶", "孤独", "无聊"].map((label) => art(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label)).innerHTML));
+  assert.equal(unique.size, 10);
   assert.match(day().options.cls, /\bhas-emotion\b/);
   assert.equal(day().children[0].options.cls, "time-list-life-calendar-badge");
   assert.equal(day().children[1].options.cls, "time-list-life-calendar-number");
@@ -458,14 +475,99 @@ test("图表按月逐日呈现，漏记保持空白，未来记录不进入图�
   assert.equal(days.length, 29);
   assert.equal(days.filter((day) => day.hasRecord).length, 2);
   assert.equal(days[0].legacyMood, "low");
-  assert.equal(days[0].energy, null);
+  assert.equal(days[0].energyState, "");
   assert.equal(days[1].hasRecord, false);
   assert.deepEqual(plain(days[1].emotions), []);
-  assert.equal(days[2].energy, 3);
+  assert.equal(days[2].legacyEnergy, "high");
   assert.equal(days[19].future, true);
   assert.equal(days[19].hasRecord, false);
   assert.equal(h.isValidLifeDate("2024-02-29"), true);
   assert.equal(h.isValidLifeDate("2023-02-29"), false);
+});
+
+test("生活概览顶部展示精力折线，连续打卡移入日历标题，不展示已记录天数", () => {
+  const plugin = new Plugin();
+  const today = h.todayKey();
+  plugin.settings = { dailyFolder: "Daily", dailyCheckins: [] };
+  plugin.state = { lifeRecords: { [today]: h.normalizeLifeRecord({ energyLevel: "full", energyState: "mental" }) } };
+  plugin.lifeDrafts = new Map();
+  plugin.lifeMonth = today.slice(0, 7);
+  plugin.render = () => {};
+  const render = () => { const root = new Element(); plugin.renderLife(root); return root; };
+  const root = render();
+  const overview = root.find((el) => el.options.cls === "time-list-life-overview-stats");
+  assert.ok(overview.find((el) => el.options.text === "精力趋势"));
+  assert.equal(overview.find((el) => el.options.text === "本周完成率"), undefined);
+  assert.equal(overview.find((el) => el.options.cls === "time-list-life-week-progress"), undefined);
+  assert.ok(overview.find((el) => el.options.cls === "time-list-life-trend-svg").innerHTML.includes("充沛"));
+  assert.match(overview.find((el) => el.options.cls === "time-list-life-trend-svg").innerHTML, /viewBox="0 0 320 54"/);
+  assert.equal(overview.find((el) => el.options.text?.startsWith("连续打卡")), undefined);
+  const calendar = root.find((el) => el.options.cls === "time-list-life-calendar-chart");
+  assert.equal(calendar.find((el) => el.options.cls === "time-list-life-chart-note time-list-life-calendar-streak").options.text, "连续打卡 1 天");
+  assert.equal(calendar.find((el) => /^已记录\s+\d/.test(el.options.text || "")), undefined);
+  assert.equal(root.find((el) => el.options.attr?.["aria-label"] === "概览图表"), undefined);
+  assert.equal(root.find((el) => el.options.text === "情绪出现天数"), undefined);
+  assert.equal(root.find((el) => el.options.text === "就餐方式"), undefined);
+  assert.equal(root.find((el) => el.options.text === "饮食感受"), undefined);
+  assert.ok(root.find((el) => el.options.attr?.["aria-label"] === "打卡图表"));
+  // A stale prior tab value cannot hide the calendar after this update.
+  plugin.lifeChartTab = "meals";
+  assert.ok(render().find((el) => el.options.cls === "time-list-life-calendar-chart"));
+  // The removed entry was only UI; old note content remains available.
+  assert.equal(plugin.getLifeRecord(today).energyState, "mental");
+});
+
+test("五档精力等级独立记录，折线支持全部五档和旧等级，选填状态不覆盖强弱", () => {
+  const levels = ["exhausted", "reduced", "average", "good", "full"];
+  const labels = ["耗尽", "偏低", "正常", "较好", "充沛"];
+  const records = levels.map((energyLevel, i) => ({ date: `2024-02-0${i+1}`, energyLevel, energyState: "mental" }));
+  for (let i = 0; i < records.length; i++) {
+    const block = h.buildLifeRecordBlock(records[i], records[i].date);
+    assert.match(block, new RegExp("精力等级：" + labels[i]));
+    const restored = h.parseLifeRecordBlock(block, records[i].date);
+    assert.equal(restored.energyLevel, levels[i]);
+    assert.equal(restored.energyState, "mental");
+  }
+  records.push({ date: "2024-02-06", energy: "medium" });
+  records.push({ date: "2024-02-08", energyState: "sleepy" });
+  const days = h.buildLifeChartDays(records, "2024-02", "2024-02-08");
+  assert.deepEqual(plain(days.slice(0, 8).map((day) => day.energy)), [1, 2, 3, 4, 5, 3, null, null]);
+  assert.equal(days[5].energyLabel, "旧等级：中");
+  const svg = h.renderLifeTrendSvg(days.map((day) => ({ date: day.date, value: day.energy, label: day.energyLabel })), "精力趋势", labels);
+  assert.equal((svg.match(/<circle /g) || []).length, 0);
+  assert.equal((svg.match(/data-trend-point=/g) || []).length, 6);
+  assert.doesNotMatch(svg, /time-list-life-ecg-paper|time-list-life-ecg-minor/);
+  assert.match(svg, /time-list-life-ecg-trace/);
+  assert.doesNotMatch(svg, /<text |<line /);
+  assert.match(svg, / L[\d.]+,[\d.]+/);
+  assert.doesNotMatch(svg, / C[\d.]+,[\d.]+/);
+  for (const label of labels) assert.ok(svg.includes(label));
+  assert.match(svg, /旧等级：中/);
+  assert.equal(/NaN|Infinity/.test(svg), false);
+});
+
+test("六种精力状态完整往返且旧等级保留，按日期分类统计而非打分", () => {
+  const states = ["energized", "normal", "sleepy", "physical", "mental", "scattered"];
+  const labels = ["充沛", "平常", "困倦", "身体疲劳", "脑力疲劳", "涣散"];
+  for (let i = 0; i < states.length; i++) {
+    const block = h.buildLifeRecordBlock({ energy: "medium", energyState: states[i] }, "2024-02-01");
+    assert.match(block, new RegExp("精力状态：" + labels[i]));
+    const restored = h.parseLifeRecordBlock(block, "2024-02-01");
+    assert.equal(restored.energy, "medium");
+    assert.equal(restored.energyState, states[i]);
+  }
+  assert.equal(h.hasLifeRecord({ energyState: "sleepy" }), true);
+  const summary = h.buildLifeSummary([
+    { date: "2024-02-01", energy: "medium", energyState: "sleepy" },
+    { date: "2024-02-01", energyState: "sleepy" },
+    { date: "2024-02-02", energyState: "mental" },
+    { date: "2024-02-03", energy: "high" },
+  ], "2024-02");
+  assert.equal(summary.energyStateCounts.sleepy, 1);
+  assert.equal(summary.energyStateCounts.mental, 1);
+  assert.equal(summary.energyStateDays, 2);
+  assert.equal(summary.legacyEnergyDays, 2);
+  assert.equal("averageEnergyScore" in summary, false);
 });
 
 test("具体情绪可多选，日记往返不丢失旧心情，概览按不同日期去重计数", () => {
@@ -502,7 +604,10 @@ test("折线图不跨漏记日期连线，环形图安全处理空数据与完�
     { date: "2024-02-04", value: 3 },
   ], "心情", ["差", "普通", "好"]);
   assert.equal((svg.match(/<path d=/g) || []).length, 2);
-  assert.equal((svg.match(/<circle /g) || []).length, 3);
+  assert.equal((svg.match(/<circle /g) || []).length, 0);
+  assert.equal((svg.match(/data-trend-point=/g) || []).length, 3);
+  assert.match(svg, / L[\d.]+,[\d.]+/);
+  assert.doesNotMatch(svg, / C[\d.]+,[\d.]+/);
   assert.ok(svg.includes("2024-02-04：好"));
   assert.equal(/NaN|Infinity/.test(svg), false);
   assert.equal(h.renderLifeDonutSvg([{ label: "外卖", count: 0 }], "就餐方式", "餐"), "");
@@ -525,4 +630,94 @@ test("连续打卡和本周完成率按今天倒推，断档后连续天数归�
   assert.equal(h.calculateLifeStreak(records.filter((record) => record.date !== today), today), 0);
   assert.deepEqual(plain(h.calculateLifeWeekRate([], today)), { completed: 0, total: 7, percent: 0 });
   assert.equal(h.calculateLifeStreak([{ date: "2024-02-29", mood: "high" }], "2024-03-01"), 0);
+});
+
+test("每日小事标题右侧仅显示编辑文件图标且仍可打开打卡文件", async () => {
+  const plugin = new Plugin();
+  plugin.settings = { dailyFolder: "Daily", lifeCheckinFile: "Daily/actions.md" };
+  plugin.state = { lifeRecords: {} };
+  plugin.lifeDrafts = new Map();
+  plugin.getLifeCheckinOptions = () => ["写日记"];
+  const file = { extension: "md" };
+  let opened;
+  plugin.app = { vault: { getAbstractFileByPath: () => file }, workspace: { getLeaf: () => ({ openFile: async (target) => { opened = target; } }) } };
+  const root = new Element();
+  plugin.renderLife(root);
+  const title = root.find((el) => el.options.cls === "time-list-life-habits").find((el) => el.options.cls === "time-list-life-subhead");
+  assert.equal(title.children[0].options.text, "每日小事");
+  const button = title.find((el) => el.options.attr?.["aria-label"] === "编辑打卡文件");
+  assert.ok(button);
+  assert.equal(button.children.length, 1);
+  assert.equal(root.find((el) => el.options.text === "编辑打卡文件"), undefined);
+  assert.equal(root.find((el) => el.options.cls === "time-list-life-habit-actions"), undefined);
+  await button.events.click();
+  assert.equal(opened, file);
+});
+
+
+test("总结页十条学习记录图表互斥，时长同步，运动饮食使用真实数据，不显示完成数量", async () => {
+  const plugin = new Plugin();
+  const date = h.todayKey();
+  plugin.settings = { dailyFolder: "Daily", summaryChartMode: "ring" };
+  plugin.state = {
+    tasks: Array.from({ length: 10 }, (_, index) => ({ date, title: "学习" + index, status: "completed", actualMinutes: 10 })),
+    lifeRecords: { [date]: h.normalizeLifeRecord({ meals: { breakfast: { source: "home", quality: "balanced", calories: 450 } } }) },
+  };
+  plugin.summaryExercise = { date, records: [{ project: "走路", minutes: 20, tags: ["户外"], metrics: { steps: 2300 }, content: "私人备注" }] };
+  plugin.render = () => {};
+  let saved;
+  plugin.savePluginData = async () => { saved = plugin.settings.summaryChartMode; };
+  const render = () => { const root = new Element(); plugin.renderSummary(root); return root; };
+  const collect = (el, predicate) => [ ...(predicate(el) ? [el] : []), ...el.children.flatMap((child) => collect(child, predicate)) ];
+  let root = render();
+  assert.equal(collect(root, (el) => el.options.cls === "time-list-review-task").length, 10);
+  assert.ok(root.find((el) => el.options.cls === "time-list-review-ring"));
+  assert.equal(root.find((el) => el.options.cls === "time-list-review-track"), undefined);
+  assert.match(root.find((el) => el.options.cls === "time-list-review-ring").innerHTML, /1h40m/);
+  assert.equal(root.find((el) => el.options.text === "完成任务数"), undefined);
+  assert.equal(root.find((el) => el.options.text === "私人备注"), undefined);
+  assert.ok(root.find((el) => el.options.text === "步数 2300 步" || String(el.options.text).includes("步数 2300 步")));
+  assert.ok(root.find((el) => el.options.text === "450 kcal"));
+  assert.ok(root.find((el) => el.options.text === "自己做饭"));
+  assert.ok(root.find((el) => el.options.text === "均衡"));
+  assert.equal(root.find((el) => el.options.cls?.split(" ").includes("time-list-review-expense")).find((el) => el.options.cls === "time-list-review-total").options.text, "—");
+  await root.find((el) => el.options.text === "进度条").events.click();
+  assert.equal(saved, "bars");
+  root = render();
+  assert.equal(root.find((el) => el.options.cls === "time-list-review-ring"), undefined);
+  assert.equal(collect(root, (el) => el.options.cls === "time-list-review-track").length, 10);
+  assert.equal(root.find((el) => el.options.cls?.split(" ").includes("time-list-review-study")).find((el) => el.options.cls === "time-list-review-total").options.text, "1h40m");
+  await root.find((el) => el.options.text === "环形图").events.click();
+  assert.equal(saved, "ring");
+  const expense = new Element();
+  plugin.renderSummaryExpense(expense, 32.5);
+  assert.equal(expense.find((el) => el.options.cls === "time-list-review-total").options.text, "¥32.50");
+});
+
+test("饮食热量可选，写入日记并准确恢复，不将空值当零", async () => {
+  const date = h.todayKey();
+  const plugin = new Plugin();
+  plugin.settings = { dailyFolder: "Daily" };
+  plugin.state = { lifeRecords: { [date]: h.normalizeLifeRecord({ meals: { breakfast: { source: "home" } } }) } };
+  plugin.lifeDrafts = new Map();
+  plugin.render = () => {};
+  plugin.syncLifeRecordToDailyNote = async (day, record) => { plugin.state.lifeRecords[day] = h.normalizeLifeRecord(record); };
+  const view = () => { const root = new Element(); plugin.renderMealRecords(root); return root; };
+  let root = view();
+  const input = root.find((el) => el.options.attr?.["aria-label"] === "早餐热量");
+  assert.ok(input);
+  input.value = "450.5";
+  await input.events.change();
+  const record = plugin.getLifeRecord(date);
+  assert.equal(record.meals.breakfast.calories, 450.5);
+  const markdown = h.buildLifeRecordBlock(record, date);
+  assert.match(markdown, /早餐热量：450.5 kcal/);
+  assert.equal(h.parseLifeRecordBlock(markdown, date).meals.breakfast.calories, 450.5);
+  assert.equal(h.parseLifeRecordBlock(markdown, date).meals.lunch.calories, undefined);
+  root = view();
+  const cleared = root.find((el) => el.options.attr?.["aria-label"] === "早餐热量");
+  cleared.value = "";
+  await cleared.events.change();
+  assert.equal(plugin.getLifeRecord(date).meals.breakfast.calories, undefined);
+  assert.equal(h.normalizeLifeRecord({ meals: { breakfast: { source: "skip", calories: 123 } } }).meals.breakfast.calories, undefined);
 });

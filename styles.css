@@ -573,8 +573,8 @@
   gap: 18px;
 }
 
-.time-list-life-page-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--background-modifier-border); }
-.time-list-life-page-tabs button { height: auto; padding: 8px 2px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-muted); background: transparent; font-size: 13px; }
+.time-list-life-page-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border-bottom: 1px solid var(--background-modifier-border); }
+.time-list-life-page-tabs button { display: flex; align-items: center; justify-content: center; text-align: center; width: 100%; min-width: 0; height: auto; padding: 8px 2px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-muted); background: transparent; font-size: 13px; }
 .time-list-life-page-tabs button.is-active { border-bottom-color: var(--life-accent); color: var(--life-accent); font-weight: 650; }
 .time-list-life-page { display: none; }
 .time-list-life-page.is-active { display: block; }
@@ -609,12 +609,11 @@
 .time-list-life-date-nav .time-list-icon-button { width: 24px; min-width: 24px; padding: 0; }
 .time-list-life-date-nav button:disabled { opacity: .3; cursor: default; }
 .time-list-life-chart-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--background-modifier-border); }
-.time-list-life-overview-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin-bottom: 16px; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
+.time-list-life-overview-stats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 8px; border-bottom: 1px solid var(--background-modifier-border); padding: 3px 2px 4px; }
+.time-list-life-calendar-streak { font-size: 11px; color: var(--text-muted); }
 .time-list-life-overview-stats .time-list-metric { border: 0; border-radius: 0; padding: 12px 4px; }
 .time-list-life-overview-stats .time-list-metric:first-child { border-right: 1px solid var(--background-modifier-border); }
 .time-list-life-overview-stats .time-list-metric strong { font-size: 18px; }
-.time-list-life-week-progress { grid-column: 1 / -1; height: 3px; margin: 0 4px 2px; background: var(--background-modifier-border); }
-.time-list-life-week-progress-fill { height: 100%; background: var(--life-accent); transition: width 180ms ease; }
 .time-list-life-chart-tabs button { height: auto; padding: 7px 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 12px; color: var(--text-muted); }
 .time-list-life-chart-tabs button.is-active { border-bottom-color: var(--life-accent); color: var(--life-accent); font-weight: 600; }
 .time-list-life-chart-panel { display: flex; flex-direction: column; gap: 24px; }
@@ -632,15 +631,17 @@
 .time-list-life-calendar-badge { display: flex; justify-content: center; align-items: center; width: 100%; height: 14px; flex: 0 0 14px; }
 .time-list-life-calendar-emotion, .time-list-life-calendar-emotion .time-list-inline-icon { display: inline-flex; align-items: center; justify-content: center; }
 .time-list-life-calendar-emotion svg { width: 14px; height: 14px; }
+.time-list-emotion-animal { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.time-list-emotion-animal svg { display: block; overflow: visible; }
 .time-list-life-calendar-number { line-height: 13px; }
 /* Emotion is the primary layer; the day number is a readable corner badge. */
 .time-list-life-section button.time-list-life-calendar-day.has-emotion { position: relative; }
 .time-list-life-calendar-day.has-emotion > .time-list-life-calendar-badge { position: absolute; inset: 0; width: auto; height: auto; z-index: 1; padding: 0 5px 5px 0; }
-.time-list-life-calendar-day.has-emotion .time-list-life-calendar-emotion svg { width: 23px; height: 23px; }
+.time-list-life-calendar-day.has-emotion .time-list-life-calendar-emotion svg { width: 27px; height: 27px; }
 .time-list-life-calendar-day.has-emotion > .time-list-life-calendar-number { position: absolute; right: 2px; bottom: 2px; z-index: 2; font-size: 10px; line-height: 11px; font-weight: 400; }
 .time-list-life-calendar-day.has-emotion[aria-current="date"] > .time-list-life-calendar-number { font-weight: 700; text-underline-offset: 1px; }
 @container (max-width: 340px) {
-  .time-list-life-calendar-day.has-emotion .time-list-life-calendar-emotion svg { width: 20px; height: 20px; }
+  .time-list-life-calendar-day.has-emotion .time-list-life-calendar-emotion svg { width: 23px; height: 23px; }
   .time-list-life-calendar-day.has-emotion > .time-list-life-calendar-number { font-size: 9px; }
 }
 .time-list-life-calendar-dot { width: 4px; height: 4px; border: 2px solid transparent; border-radius: 50%; }
@@ -655,9 +656,11 @@
 .time-list-life-trend { color: var(--life-series-0); }
 .time-list-life-trend--mood { color: var(--life-series-1); }
 .time-list-life-trend > strong { color: var(--text-normal); }
-.time-list-life-trend-svg { margin-top: 10px; }
+.time-list-life-trend-svg { margin-top: 3px; }
+.time-list-life-overview-stats .time-list-life-trend-svg svg { max-height: 58px; }
 .time-list-life-trend-svg svg { display: block; width: 100%; height: auto; overflow: visible; }
-.time-list-life-svg-grid { stroke: var(--background-modifier-border); stroke-dasharray: 3 4; stroke-width: 1; }
+.time-list-life-svg-grid { stroke: var(--background-modifier-border); stroke-width: .6; stroke-dasharray: 2 5; opacity: .65; }
+.time-list-life-ecg-trace { stroke: var(--life-accent); }
 .time-list-life-svg-label { fill: var(--text-muted); font-size: 10px; font-family: inherit; }
 .time-list-life-donut-layout { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 12px; }
 .time-list-life-donut-svg { flex: 0 1 112px; min-width: 90px; }
@@ -667,15 +670,18 @@
 .time-list-life-donut-key { display: grid; grid-template-columns: 8px 1fr auto; align-items: center; gap: 7px; font-size: 11px; color: var(--text-muted); }
 .time-list-life-donut-key > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .time-list-life-donut-swatch { border-top: 3px solid currentColor; }
-.time-list-life-subhead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.time-list-life-subhead strong { font-size: 14px; font-weight: 600; }
-.time-list-life-progress { background: transparent; color: var(--life-accent); border-radius: 20px; padding: 3px 9px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.time-list-life-subhead { display: flex; min-height: 24px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.time-list-life-subhead strong { font-size: 14px; font-weight: 600; line-height: 24px; }
 .time-list-life-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .time-list-life-states > .time-list-life-choice-row { padding: 12px; background: transparent; border-radius: 12px; }
 .time-list-life-states > .time-list-life-choice-row[aria-label="精力"],
+
 .time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] { grid-column: 1 / -1; }
+.time-list-life-states > .time-list-life-choice-row[aria-label="精力"] .time-list-life-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+
 .time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] .time-list-life-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] .time-list-life-chip { width: 100%; }
+.time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] .time-list-emotion-animal svg { width: 25px; height: 25px; }
 .time-list-life-choice-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .time-list-life-choice-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .time-list-life-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
@@ -716,6 +722,9 @@
 .time-list-life-habit-actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; padding-top: 10px; }
 .time-list-life-section button.time-list-life-add { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; height: auto; padding: 4px 0; background: transparent; border: 0; box-shadow: none; color: var(--life-accent); font-size: 11px; }
 .time-list-life-add svg { width: 13px; height: 13px; }
+.time-list-life-section button.time-list-life-edit-file { justify-content: center; width: 26px; min-width: 26px; height: 24px; min-height: 24px; padding: 0; color: var(--text-muted); }
+.time-list-life-section button.time-list-life-edit-file svg { width: 16px; height: 16px; }
+.time-list-life-section button.time-list-life-edit-file:hover { color: var(--text-normal); }
 .time-list-life-manage { flex: 1; min-width: 95px; color: var(--text-muted); font-size: 11px; }
 .time-list-life-manage summary { cursor: pointer; width: fit-content; }
 .time-list-life-manage[open] { flex-basis: 100%; }
@@ -1921,4 +1930,63 @@
   .time-list-calendar-footprint-body span {
     font-size: 11px;
   }
+}
+
+
+/* Daily review: compact shareable report, using the active Obsidian theme. */
+.time-list-summary-section { container-type:inline-size; }
+.time-list-review-controls { display:flex; justify-content:flex-end; align-items:center; gap:5px; width:100%; }
+.time-list-review-controls button { min-height:26px; height:auto; padding:4px 9px; border:1px solid transparent; border-radius:6px; box-shadow:none; background:transparent; color:var(--text-muted); font-size:11px; }
+.time-list-review-controls button.is-active { border-color:var(--background-modifier-border); color:var(--text-normal); font-weight:600; }
+.time-list-daily-review { width:100%; box-sizing:border-box; border:1px solid var(--background-modifier-border); border-radius:14px; padding:20px 20px 16px; overflow:hidden; background:transparent; }
+.time-list-review-header { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; padding-bottom:15px; border-bottom:1px solid var(--background-modifier-border); }
+.time-list-review-eyebrow { color:var(--text-muted); font-size:10px; letter-spacing:.1em; margin-bottom:4px; }
+.time-list-review-date { font-size:23px; line-height:1.2; font-weight:650; font-variant-numeric:tabular-nums; }
+.time-list-review-weekday { color:var(--text-muted); font-size:12px; white-space:nowrap; padding-bottom:2px; }
+.time-list-review-section { padding:15px 0; border-bottom:1px solid var(--background-modifier-border); }
+.time-list-review-section:last-child { border-bottom:0; padding-bottom:0; }
+.time-list-review-head { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:24px; margin-bottom:12px; }
+.time-list-review-label { display:flex; align-items:center; gap:7px; color:var(--text-normal); font-size:14px; min-width:0; }
+.time-list-review-label strong { font-weight:650; }
+.time-list-review-label .time-list-inline-icon { color:var(--text-muted); }
+.time-list-review-label svg { width:16px; height:16px; }
+.time-list-review-sport-total { display:flex; align-items:baseline; gap:6px; }
+.time-list-review-total { font-size:16px; font-variant-numeric:tabular-nums; font-weight:650; white-space:nowrap; }
+.time-list-review-study .time-list-review-total { font-size:19px; }
+.time-list-review-ring-layout { display:grid; grid-template-columns:minmax(84px,126px) minmax(0,1fr); align-items:center; gap:13px; width:100%; }
+.time-list-review-ring { min-width:0; display:flex; justify-content:center; }
+.time-list-review-ring .time-list-pie { width:100%; padding:0; }
+.time-list-review-ring .time-list-pie svg { filter:none; }
+.time-list-review-ring .time-list-pie-center strong { font-size:18px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.time-list-review-ring .time-list-pie-center span { font-size:10px; }
+.time-list-review-legend { display:grid; gap:5px; width:fit-content; max-width:100%; justify-self:center; min-width:0; }
+.time-list-review-bars { display:grid; gap:10px; width:100%; }
+.time-list-review-task { min-width:0; }
+.time-list-review-task-label { display:grid; grid-template-columns:7px minmax(0,1fr) auto; align-items:center; column-gap:8px; line-height:1.45; font-size:12px; }
+.time-list-review-legend .time-list-review-task-label { font-size:11px; column-gap:7px; }
+.time-list-review-task-name { min-width:0; overflow-wrap:anywhere; }
+.time-list-review-dot { display:block; width:7px; height:7px; border-radius:50%; }
+.time-list-review-row-value { font-size:11px; color:var(--text-muted); font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
+.time-list-review-track { margin-top:4px; height:5px; border-radius:6px; background:var(--background-modifier-border); overflow:hidden; }
+.time-list-review-fill { height:100%; border-radius:6px; }
+.time-list-review-exercise-row { display:flex; justify-content:space-between; align-items:baseline; gap:10px; font-size:12px; margin-top:10px; }
+.time-list-review-exercise-row:first-of-type { margin-top:0; }
+.time-list-review-exercise-copy { min-width:0; overflow-wrap:anywhere; }
+.time-list-review-exercise-copy strong { font-weight:600; }
+.time-list-review-exercise-detail { font-size:10px; color:var(--text-muted); line-height:1.5; margin-top:3px; overflow-wrap:anywhere; }
+.time-list-review-activity { margin-top:10px; }
+.time-list-review-meal-row { display:grid; grid-template-columns:30px minmax(0,1fr) minmax(0,auto) auto; align-items:baseline; column-gap:8px; margin-top:9px; font-size:12px; }
+.time-list-review-meal-quality { font-size:10px; color:var(--text-muted); overflow-wrap:anywhere; }
+.time-list-review-muted,.time-list-review-empty { color:var(--text-muted); font-size:11px; }
+.time-list-review-expense { padding:12px 0 0; }
+.time-list-review-expense .time-list-review-head { margin:0; }
+.time-list-review-expense .time-list-review-total { font-size:14px; }
+.time-list-meal-calories { display:flex; align-items:center; justify-content:flex-end; gap:6px; padding:5px 3px 0; font-size:11px; color:var(--text-muted); }
+.time-list-meal-calories input { width:70px; height:26px; text-align:right; }
+@container (max-width:340px) {
+  .time-list-daily-review { padding:16px 13px 13px; }
+  .time-list-review-ring-layout { grid-template-columns:minmax(76px,96px) minmax(0,1fr); gap:9px; }
+  .time-list-review-ring .time-list-pie-center strong { font-size:14px; }
+  .time-list-review-ring .time-list-pie-center span { font-size:9px; }
+  .time-list-review-meal-row { column-gap:5px; font-size:11px; }
 }

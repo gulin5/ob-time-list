@@ -495,3 +495,10 @@ test("健身点选部位和组数、步行点选方式并填写步数，可保�
   render(plugin); await settle();
   assert.equal(plugin.exerciseUI.days.get(plugin.exerciseUI.date).records[1].metrics.steps, 4500);
 });
+
+test("带全角冒号的自定义指标名称可以保存并读取", () => {
+  const record = { ...training(), project: "走路", tags: ["走路"], measurements: [{ name: "走路 · 字段：距离", unit: "米", value: 3 }] };
+  const markdown = model.changeRecord("", record, null);
+  assert.deepEqual(model.readRecords(markdown), [record]);
+  assert.throws(() => model.readRecords(markdown.replace("距离：3 米", "距离：-3 米")), /指标需为数字/);
+});

@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS = {
   dailyCheckins: [],
   lifeCheckinFile: "",
   exerciseConfigFile: "",
+  summaryChartMode: "ring",
 };
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
@@ -31,6 +32,8 @@ const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["cantee
 const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
 const LIFE_MEAL_SUMMARY = [["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"]];
 const LIFE_LEVEL_SUMMARY = [["high", "高"], ["medium", "中"], ["low", "低"]];
+const LIFE_ENERGY_LEVELS = [["exhausted", "耗尽", "battery", 1], ["reduced", "偏低", "battery-low", 2], ["average", "正常", "battery-medium", 3], ["good", "较好", "battery-full", 4], ["full", "充沛", "battery-charging", 5]];
+const LIFE_ENERGY_STATES = [["energized", "充沛", "battery-full"], ["normal", "平常", "battery-medium"], ["sleepy", "困倦", "moon"], ["physical", "身体疲劳", "battery-low"], ["mental", "脑力疲劳", "brain"], ["scattered", "涣散", "focus"]];
 // Legacy single-choice mood remains readable and unchanged; new emotions are categorical.
 const LIFE_MOOD_OPTIONS = [["high", "好"], ["calm", "平静"], ["medium", "普通"], ["anxious", "焦虑"], ["irritable", "烦躁"], ["sad", "低落"], ["low", "差"]];
 const LIFE_EMOTION_OPTIONS = [["joy", "喜悦", "smile"], ["satisfaction", "满足", "heart"], ["anticipation", "期待", "sparkles"], ["anxiety", "焦虑", "heart-pulse"], ["anger", "愤怒", "angry"], ["sadness", "悲伤", "frown"], ["disappointment", "失望", "cloud-rain"], ["disgust", "厌恶", "ban"], ["loneliness", "孤独", "user"], ["boredom", "无聊", "meh"]];
@@ -43,7 +46,7 @@ const DEFAULT_STATE = {
   lifeRecords: {},
 };
 
-const PIE_COLORS = ["#5b8def", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#f97316", "#84cc16"];
+const PIE_COLORS = ["#557c69", "#ac9162", "#8196a6", "#c2867d", "#9e89a8", "#9ca77a", "#d3ac7e", "#5c9398", "#b6a4a1", "#9b9fca", "#8c7469", "#83966d", "#ce8caa", "#7d82a9", "#ddb477"];
 const CALENDAR_CAPSULE_COLORS = ["#9fc5e8", "#f2c6a8", "#a9d6b5", "#c7b6e6", "#f0d48a", "#9fd8d3", "#e3b7c9", "#b7d7a8"];
 const WEEKDAY_SHORT = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -317,7 +320,6 @@ class DailyTimeListPlugin extends Plugin {
     this.analysisMonth = monthKey(todayKey());
     this.lifeMonth = monthKey(todayKey());
     this.lifeDate = "";
-    this.lifeChartTab = "checkins";
     this.diaryDate = todayKey();
     this.diaryDrafts = new Map();
     this.lifeDrafts = new Map();
@@ -427,7 +429,7 @@ class DailyTimeListPlugin extends Plugin {
         if (dateFiles.has(date)) throw new Error(`${date} 对应多个日记文件：${dateFiles.get(date)}、${file.path}。请保留一个对应日期的文件。`);
         dateFiles.set(date, file.path);
         const content = await this.app.vault.read(file);
-        if (this.exerciseUI) {
+        if (this.exerciseUI || date === todayKey()) {
           try { exerciseSnapshots.set(date, { records: exerciseModel.readRecords(content) }); }
           catch (error) { exerciseSnapshots.set(date, { records: [], error: error.message }); }
           try { exerciseSnapshots.get(date).activity = exerciseActivity.read(content); }
@@ -451,12 +453,14 @@ class DailyTimeListPlugin extends Plugin {
       this.calendarNoteCache = cache;
       this.calendarLoadedDates = new Set(cache.keys());
       this.fileReadError = "";
+      this.summaryExercise = { date: todayKey(), ...(exerciseSnapshots.get(todayKey()) || { records: [], activity: {} }) };
       exercisePanel.syncFromFiles(this, exerciseSnapshots);
     } catch (error) {
       this.state = clone(DEFAULT_STATE);
       this.calendarNoteCache = new Map();
       this.calendarLoadedDates = new Set();
       this.fileReadError = error.message;
+      this.summaryExercise = null;
       exercisePanel.syncFromFiles(this, new Map(), error.message);
       throw error;
     }
@@ -727,18 +731,100 @@ class DailyTimeListPlugin extends Plugin {
     });
   }
 
+
   renderSummary(wrapper) {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-summary-section" });
-    const tasks = this.getTodayTasks();
-    const completed = tasks.filter((task) => task.status === "completed");
-    const totalCompleted = completed.reduce((sum, task) => sum + (task.actualMinutes || 0), 0);
+    const date = todayKey();
+    const chartTasks = this.getTodayTasks().filter((task) => task.status === "completed")
+      .map((task) => ({ ...task, chartMinutes: Number(task.actualMinutes) || 0 }))
+      .filter((task) => Number.isFinite(task.chartMinutes) && task.chartMinutes > 0)
+      .sort((a, b) => b.chartMinutes - a.chartMinutes);
+    const totalCompleted = chartTasks.reduce((sum, task) => sum + task.chartMinutes, 0);
+    const mode = this.settings.summaryChartMode === "bars" ? "bars" : "ring";
+    const controls = section.createDiv({ cls: "time-list-review-controls", attr: { role: "group", "aria-label": "学习图表样式" } });
+    for (const [key, title] of [["ring", "环形图"], ["bars", "进度条"]]) {
+      const button = controls.createEl("button", { cls: mode === key ? "is-active" : "", text: title, attr: { type: "button", "aria-pressed": String(mode === key) } });
+      button.addEventListener("click", async () => {
+        if (this.settings.summaryChartMode === key) return;
+        const old = this.settings.summaryChartMode;
+        this.settings.summaryChartMode = key;
+        this.render();
+        try { await this.savePluginData(); } catch (error) { this.settings.summaryChartMode = old; this.render(); notice(error.message); }
+      });
+    }
+    const review = section.createDiv({ cls: "time-list-daily-review" });
+    const header = review.createDiv({ cls: "time-list-review-header" });
+    const dateBlock = header.createDiv();
+    dateBlock.createDiv({ cls: "time-list-review-eyebrow", text: "DAILY REVIEW / 每日总结" });
+    dateBlock.createEl("strong", { cls: "time-list-review-date", text: date.replaceAll("-", ".") });
+    header.createSpan({ cls: "time-list-review-weekday", text: "星期" + ["日", "一", "二", "三", "四", "五", "六"][parseDateKey(date).getDay()] });
+    this.renderSummaryChart(review, chartTasks, totalCompleted, mode);
+    const life = this.getLifeRecord(date);
+    this.renderSummaryExercise(review, life, this.summaryExercise?.date === date ? this.summaryExercise : null);
+    this.renderSummaryMeals(review, life);
+    // Expense recorder is not connected yet; unknown is not a false zero.
+    this.renderSummaryExpense(review, null);
+  }
 
-    const metrics = section.createDiv({ cls: "time-list-metrics" });
-    this.renderMetricCard(metrics, "完成用时", formatCompactMinutes(totalCompleted), "clock");
-    this.renderMetricCard(metrics, "完成任务数", `${completed.length} / ${tasks.length}`, "check");
+  renderReviewHeader(parent, title, icon) {
+    const head = parent.createDiv({ cls: "time-list-review-head" });
+    const label = head.createDiv({ cls: "time-list-review-label" });
+    appendInlineIcon(label, icon);
+    label.createEl("strong", { text: title });
+    return head;
+  }
 
-    const summaryLayout = section.createDiv({ cls: "time-list-summary-layout" });
-    this.renderSummaryChart(summaryLayout, completed, totalCompleted);
+  renderSummaryExercise(parent, life, snapshot) {
+    if (snapshot?.error) return;
+    const records = snapshot?.records || [];
+    const rows = records.length ? records : life.exercise.minutes > 0
+      ? [{ project: life.exercise.type || "运动", minutes: life.exercise.minutes }] : [];
+    const activity = snapshot?.activity || {};
+    if (!rows.length && activity.steps === undefined && activity.calories === undefined) return;
+    const box = parent.createDiv({ cls: "time-list-review-section time-list-review-exercise" });
+    const head = this.renderReviewHeader(box, "运动", "dumbbell");
+    if (rows.length) {
+      const minutes = Math.round(rows.reduce((sum, record) => sum + record.minutes, 0) * 100) / 100;
+      const totals = head.createDiv({ cls: "time-list-review-sport-total" });
+      totals.createEl("strong", { cls: "time-list-review-total", text: formatCompactMinutes(minutes) });
+      totals.createSpan({ cls: "time-list-review-muted", text: rows.length + " 次训练" });
+    }
+    for (const record of rows) {
+      const row = box.createDiv({ cls: "time-list-review-exercise-row" });
+      const copy = row.createDiv({ cls: "time-list-review-exercise-copy" });
+      copy.createEl("strong", { text: record.project });
+      const details = [
+        ...(record.tags || []),
+        ...(record.segments || []).map((part) => [part.name, part.movement, part.sets === undefined ? "" : part.sets + "组", part.weight === undefined ? "" : part.weight + "kg", part.reps === undefined ? "" : part.reps + "次"].filter(Boolean).join(" ")),
+        ...(record.measurements || []).filter((item) => item.value !== undefined).map((item) => item.name + " " + item.value + (item.unit ? " " + item.unit : "")),
+        ...[["steps", "步数", "步"], ["distance", "距离", "km"], ["calories", "活动热量", "kcal"]].filter(([key]) => record.metrics?.[key] !== undefined).map(([key, title, unit]) => title + " " + record.metrics[key] + " " + unit),
+      ];
+      if (details.length) copy.createDiv({ cls: "time-list-review-exercise-detail", text: details.join(" · ") });
+      row.createSpan({ cls: "time-list-review-row-value", text: formatMinutes(record.minutes) });
+    }
+    const daily = [activity.steps === undefined ? "" : "全天步数 " + activity.steps + " 步", activity.calories === undefined ? "" : "全天活动热量 " + activity.calories + " kcal"].filter(Boolean);
+    if (daily.length) box.createDiv({ cls: "time-list-review-exercise-detail time-list-review-activity", text: daily.join(" · ") });
+  }
+
+  renderSummaryMeals(parent, life) {
+    const meals = LIFE_MEALS.filter(([key]) => life.meals[key].source);
+    if (!meals.length) return;
+    const box = parent.createDiv({ cls: "time-list-review-section time-list-review-meals" });
+    this.renderReviewHeader(box, "饮食", "utensils");
+    for (const [key, label] of meals) {
+      const meal = life.meals[key];
+      const row = box.createDiv({ cls: "time-list-review-meal-row" });
+      row.createSpan({ cls: "time-list-review-muted", text: label });
+      row.createSpan({ text: lifeMealSourceText(meal.source) });
+      row.createSpan({ cls: "time-list-review-meal-quality", text: lifeMealQualityText(meal.quality) });
+      row.createSpan({ cls: "time-list-review-row-value", text: meal.calories !== undefined ? meal.calories + " kcal" : "" });
+    }
+  }
+
+  renderSummaryExpense(parent, total) {
+    const box = parent.createDiv({ cls: "time-list-review-section time-list-review-expense" });
+    const head = this.renderReviewHeader(box, "今日消费", "wallet");
+    head.createEl("strong", { cls: "time-list-review-total", text: typeof total === "number" && Number.isFinite(total) && total >= 0 ? "¥" + total.toFixed(2) : "—", attr: { title: total == null ? "消费记录尚未接入" : "今日消费合计" } });
   }
 
   renderCalendar(wrapper) {
@@ -945,18 +1031,17 @@ class DailyTimeListPlugin extends Plugin {
     const stateSection = checkin.createDiv({ cls: "time-list-life-state-section" });
     stateSection.createDiv({ cls: "time-list-life-subhead" }).createEl("strong", { text: "作息与状态" });
     const states = stateSection.createDiv({ cls: "time-list-life-states" });
-    this.renderLifeChoices(states, "精力", record.energy, [["low", "低"], ["medium", "中"], ["high", "高"]], (value) => update((next) => { next.energy = value; }));
+    this.renderLifeChoices(states, "精力", record.energyLevel, LIFE_ENERGY_LEVELS, (value) => update((next) => { next.energyLevel = value; }));
     const emotions = states.createDiv({ cls: "time-list-life-choice-row", attr: { role: "group", "aria-label": "情绪" } });
     emotions.createSpan({ cls: "time-list-life-choice-label", text: "情绪" });
     const emotionChips = emotions.createDiv({ cls: "time-list-life-chips" });
-    for (const [key, label, icon] of LIFE_EMOTION_OPTIONS) {
+    for (const [key, label] of LIFE_EMOTION_OPTIONS) {
       this.renderLifeChip(emotionChips, label, record.emotions[0] === key, () => update((next) => {
         // Old multi-choice records are kept until the user selects a new value.
         next.emotions = next.emotions.length === 1 && next.emotions[0] === key ? [] : [key];
-      }), { icon });
+      }), { emotionFace: key });
     }
     if (record.emotions.length > 1) emotions.createSpan({ cls: "time-list-life-chart-note", text: `旧多选记录：${LIFE_EMOTION_OPTIONS.filter(([key]) => record.emotions.includes(key)).map(([, label]) => label).join("、")}（重新选择后仅保留一项）` });
-    if (record.mood) emotions.createSpan({ cls: "time-list-life-chart-note", text: `旧心情：${lifeMoodText(record.mood)}（原记录）` });
     this.renderLifeChoices(states, date === today ? "昨晚熬夜了吗" : `${Number(shiftDateKey(date, -1).slice(5, 7))}/${Number(shiftDateKey(date, -1).slice(8))} 晚熬夜了吗`, record.lateNight, [[false, "没有熬夜"], [true, "熬夜了"]], (value) => update((next) => { next.lateNight = value; }), null);
     this.renderLifeChoices(states, date === today ? "今天早起了吗" : "当天早起了吗", record.earlyRise, [[true, "早起了"], [false, "没有早起"]], (value) => update((next) => { next.earlyRise = value; }), null);
     const names = normalizeDailyCheckins([...this.getLifeCheckinOptions(), ...(date < today ? record.checkins : [])]);
@@ -964,18 +1049,16 @@ class DailyTimeListPlugin extends Plugin {
     const habitSection = checkin.createDiv({ cls: "time-list-life-habits" });
     const habitHead = habitSection.createDiv({ cls: "time-list-life-subhead" });
     habitHead.createEl("strong", { text: "每日小事" });
-    const completed = names.filter((name) => record.checkins.includes(name)).length;
-    habitHead.createSpan({ cls: "time-list-life-progress", text: `已完成 ${completed} / ${names.length}` });
     const habits = habitSection.createDiv({ cls: "time-list-life-habit-grid" });
     for (const name of names) {
       this.renderLifeChip(habits, name, record.checkins.includes(name), () => update((next) => {
         next.checkins = next.checkins.includes(name) ? next.checkins.filter((item) => item !== name) : [...next.checkins, name];
       }), { tile: true, icon: "circle-dot" });
     }
-    const habitActions = habitSection.createDiv({ cls: "time-list-life-habit-actions" });
-    const add = habitActions.createEl("button", { cls: "time-list-life-add", attr: { type: "button" } });
-    appendInlineIcon(add, checkinFile ? "file-pen-line" : "plus");
-    add.createSpan({ text: checkinFile ? "编辑打卡文件" : "添加打卡项" });
+    const habitActions = checkinFile ? habitHead : habitSection.createDiv({ cls: "time-list-life-habit-actions" });
+    const add = habitActions.createEl("button", { cls: checkinFile ? "time-list-life-add time-list-life-edit-file" : "time-list-life-add", attr: { type: "button", "aria-label": checkinFile ? "编辑打卡文件" : "添加打卡项", title: checkinFile ? "编辑打卡文件" : "添加打卡项" } });
+    appendInlineIcon(add, checkinFile ? "pencil" : "plus");
+    if (!checkinFile) add.createSpan({ text: "添加打卡项" });
     add.addEventListener("click", async () => {
       if (checkinFile) {
         try {
@@ -1074,11 +1157,21 @@ class DailyTimeListPlugin extends Plugin {
       const row = meals.createDiv({ cls: "time-list-life-meal" });
       this.renderLifeChoices(row, label, meal.source, LIFE_MEAL_SOURCES.filter(([value]) => value), (value) => update((next) => {
         next.meals[key].source = value;
-        if (!value || value === "skip") next.meals[key].quality = "";
+        if (!value || value === "skip") { next.meals[key].quality = ""; delete next.meals[key].calories; }
       }));
       if (meal.source && meal.source !== "skip") {
         const quality = row.createDiv({ cls: "time-list-life-meal-quality" });
         this.renderLifeChoices(quality, `${label}感受`, meal.quality, LIFE_MEAL_QUALITIES.filter(([value]) => value), (value) => update((next) => { next.meals[key].quality = value; }));
+        const energy = row.createEl("label", { cls: "time-list-meal-calories" });
+        energy.createSpan({ text: "热量（选填）" });
+        const kcal = energy.createEl("input", { attr: { type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: "—", "aria-label": label + "热量" } });
+        kcal.value = meal.calories ?? "";
+        energy.createSpan({ text: "kcal" });
+        kcal.addEventListener("change", () => {
+          const value = normalizeMealCalories(kcal.value);
+          if (String(kcal.value).trim() && value === undefined) { kcal.value = meal.calories ?? ""; notice("热量需为非负数字"); return; }
+          return update((next) => { if (value === undefined) delete next.meals[key].calories; else next.meals[key].calories = value; });
+        });
       }
     });
 
@@ -1104,44 +1197,13 @@ class DailyTimeListPlugin extends Plugin {
     const days = buildLifeChartDays(records, this.lifeMonth, today);
     const allRecords = Object.entries(this.state.lifeRecords || {}).map(([date, record]) => ({ ...record, date }));
     const streak = calculateLifeStreak(allRecords, today);
-    const week = calculateLifeWeekRate(allRecords, today);
     const quickStats = parent.createDiv({ cls: "time-list-life-overview-stats" });
-    this.renderMetricCard(quickStats, "连续打卡", `${streak} 天`, "flame");
-    this.renderMetricCard(quickStats, "本周完成率", `${week.completed} / ${week.total} 天`, "calendar-check");
-    quickStats.createDiv({ cls: "time-list-life-week-progress", attr: { role: "img", "aria-label": `本周完成率 ${week.percent}%` } }).createDiv({ cls: "time-list-life-week-progress-fill", attr: { style: `width:${week.percent}%` } });
-    const activeTab = this.lifeChartTab || "checkins";
-    const tabs = parent.createDiv({ cls: "time-list-life-chart-tabs", attr: { role: "tablist", "aria-label": "概览图表" } });
-    for (const [key, label] of [["checkins", "打卡"], ["states", "精力情绪"], ["meals", "饮食"]]) {
-      const tab = tabs.createEl("button", { text: label, cls: activeTab === key ? "is-active" : "", attr: { type: "button", role: "tab", "aria-selected": String(activeTab === key) } });
-      tab.addEventListener("click", () => { this.lifeChartTab = key; this.render(); });
-    }
-    const panel = parent.createDiv({ cls: `time-list-life-chart-panel time-list-life-chart-panel--${activeTab}`, attr: { role: "tabpanel", "aria-label": { checkins: "打卡图表", states: "精力情绪图表", meals: "饮食图表" }[activeTab] } });
-    if (activeTab === "states") {
-      this.renderLifeTrend(panel, days, "energy", "精力", ["低", "中", "高"]);
-      const chart = panel.createDiv({ cls: "time-list-life-bar-chart" });
-      chart.createEl("strong", { text: "情绪出现天数" });
-      chart.createDiv({ cls: "time-list-life-chart-note", text: `已记录 ${summary.emotionDays} 天 · 每天记录一种情绪` });
-      const maximum = Math.max(1, ...Object.values(summary.emotionCounts));
-      for (const [key, label] of LIFE_EMOTION_OPTIONS) {
-        const count = summary.emotionCounts[key];
-        const row = chart.createDiv({ cls: "time-list-life-chart-bar-row" });
-        row.createSpan({ cls: "time-list-life-chart-bar-label", text: label });
-        const track = row.createDiv({ cls: "time-list-life-chart-bar-track", attr: { role: "img", "aria-label": `${label} ${count} 天` } });
-        track.createDiv({ cls: "time-list-life-chart-bar-fill", attr: { style: `width:${count / maximum * 100}%` } });
-        row.createSpan({ text: `${count} 天` });
-      }
-      if (summary.legacyMoodDays) chart.createDiv({ cls: "time-list-life-chart-note", text: "旧版心情记录保留，不折算为新情绪。" });
-      return;
-    }
-    if (activeTab === "meals") {
-      this.renderLifeDonut(panel, "就餐方式", LIFE_MEAL_SOURCES.filter(([key]) => key).map(([key, label]) => ({ label, count: summary.mealCounts[key] })), "餐");
-      this.renderLifeDonut(panel, "饮食感受", LIFE_MEAL_QUALITIES.filter(([key]) => key).map(([key, label]) => ({ label, count: summary.mealQualityCounts[key] })), "次");
-      return;
-    }
+    this.renderLifeTrend(quickStats, days, "energy", "精力趋势", LIFE_ENERGY_LEVELS.map(([, label]) => label));
+    const panel = parent.createDiv({ cls: "time-list-life-chart-panel time-list-life-chart-panel--checkins", attr: { role: "group", "aria-label": "打卡图表" } });
     const calendar = panel.createDiv({ cls: "time-list-life-calendar-chart" });
     const head = calendar.createDiv({ cls: "time-list-life-subhead" });
     head.createEl("strong", { text: "打卡日历" });
-    head.createSpan({ cls: "time-list-life-chart-note", text: `已记录 ${days.filter((day) => day.hasRecord).length} / ${days.filter((day) => !day.future).length} 天` });
+    head.createSpan({ cls: "time-list-life-chart-note time-list-life-calendar-streak", text: `连续打卡 ${streak} 天` });
     const grid = calendar.createDiv({ cls: "time-list-life-calendar-grid", attr: { role: "group", "aria-label": "点击日期查看或补记" } });
     for (const weekday of WEEKDAY_SHORT) grid.createSpan({ cls: "time-list-life-weekday", text: weekday, attr: { "aria-hidden": "true" } });
     const offset = (parseDateKey(days[0].date).getDay() + 6) % 7;
@@ -1149,8 +1211,8 @@ class DailyTimeListPlugin extends Plugin {
     for (const day of days) {
       const selectedEmotion = LIFE_EMOTION_OPTIONS.find(([key]) => key === day.emotions[0]);
       const legacyLabel = lifeMoodText(day.legacyMood);
-      const legacyIcon = { high: "smile", calm: "cloud-sun", medium: "meh", anxious: "heart-pulse", irritable: "angry", sad: "cloud-rain", low: "frown" }[day.legacyMood];
-      const icon = selectedEmotion?.[2] || legacyIcon;
+      const legacyIcon = { high: "joy", calm: "satisfaction", medium: "neutral", anxious: "anxiety", irritable: "anger", sad: "sadness", low: "disappointment" }[day.legacyMood];
+      const icon = selectedEmotion?.[0] || legacyIcon;
       const label = `${day.date}，${day.future ? "尚未到来" : day.hasRecord ? "有记录，点击查看" : "未记录，点击补记"}`;
       const emotionLabels = LIFE_EMOTION_OPTIONS.filter(([key]) => day.emotions.includes(key)).map(([, name]) => name);
       const title = emotionLabels.length ? `${label}，情绪：${emotionLabels.join("、")}` : legacyLabel ? `${label}，旧心情：${legacyLabel}` : label;
@@ -1158,7 +1220,7 @@ class DailyTimeListPlugin extends Plugin {
       const badge = button.createSpan({ cls: "time-list-life-calendar-badge", attr: { "aria-hidden": "true" } });
       if (icon) {
         const symbol = badge.createSpan({ cls: "time-list-life-calendar-emotion", attr: { "data-emotion": selectedEmotion?.[0] || day.legacyMood } });
-        appendInlineIcon(symbol, icon);
+        appendEmotionAnimal(symbol, icon);
       } else {
         badge.createSpan({ cls: "time-list-life-calendar-dot" });
       }
@@ -1184,13 +1246,38 @@ class DailyTimeListPlugin extends Plugin {
       track.createDiv({ cls: "time-list-life-chart-bar-fill", attr: { style: `width:${row.count / maximum * 100}%` } });
       bar.createSpan({ text: `${row.count} 天` });
     }
-    if (summary.lateSleepDays) ranking.createDiv({ cls: "time-list-life-chart-note", text: "熬夜按实际那一晚归日" });
+  }
+
+  // Kept for a future overview redesign; these summaries are not currently displayed.
+  renderHiddenLifeEmotionSummary(parent, summary) {
+    this.renderLifeCategoryCounts(parent, "情绪出现天数", LIFE_EMOTION_OPTIONS, summary.emotionCounts, summary.emotionDays, summary.legacyMoodDays ? "旧版心情记录保留，不折算为新情绪。" : "");
+  }
+
+  renderHiddenLifeMealSummary(parent, summary) {
+    this.renderLifeDonut(parent, "就餐方式", LIFE_MEAL_SOURCES.filter(([key]) => key).map(([key, label]) => ({ label, count: summary.mealCounts[key] })), "餐");
+    this.renderLifeDonut(parent, "饮食感受", LIFE_MEAL_QUALITIES.filter(([key]) => key).map(([key, label]) => ({ label, count: summary.mealQualityCounts[key] })), "次");
+  }
+
+  renderLifeCategoryCounts(parent, title, options, counts, recordedDays, legacyNote = "") {
+    const chart = parent.createDiv({ cls: "time-list-life-bar-chart" });
+    chart.createEl("strong", { text: title });
+    chart.createDiv({ cls: "time-list-life-chart-note", text: `已记录 ${recordedDays} 天` });
+    const maximum = Math.max(1, ...Object.values(counts));
+    for (const [key, label] of options) {
+      const count = counts[key] || 0;
+      const row = chart.createDiv({ cls: "time-list-life-chart-bar-row" });
+      row.createSpan({ cls: "time-list-life-chart-bar-label", text: label });
+      const track = row.createDiv({ cls: "time-list-life-chart-bar-track", attr: { role: "img", "aria-label": `${label} ${count} 天` } });
+      track.createDiv({ cls: "time-list-life-chart-bar-fill", attr: { style: `width:${count / maximum * 100}%` } });
+      row.createSpan({ text: `${count} 天` });
+    }
+    if (legacyNote) chart.createDiv({ cls: "time-list-life-chart-note", text: legacyNote });
   }
 
   renderLifeTrend(parent, days, key, title, labels) {
     const chart = parent.createDiv({ cls: `time-list-life-trend time-list-life-trend--${key}` });
     chart.createEl("strong", { text: title });
-    const points = days.map((day) => ({ date: day.date, value: day[key] }));
+    const points = days.map((day) => ({ date: day.date, value: day[key], label: key === "energy" ? day.energyLabel : "" }));
     if (!points.some((point) => point.value !== null)) {
       chart.createDiv({ cls: "time-list-life-chart-empty", text: `本月还没有${title}记录` });
       return;
@@ -1223,9 +1310,10 @@ class DailyTimeListPlugin extends Plugin {
       cls: `time-list-life-chip${options.tile ? " time-list-life-habit" : ""}${active ? " is-active" : ""}`,
       attr: { type: "button", "aria-pressed": String(Boolean(active)), "aria-label": label },
     });
-    if (options.icon) {
+    if (options.icon || options.emotionFace) {
       const icon = button.createSpan({ cls: "time-list-life-chip-icon", attr: { "aria-hidden": "true" } });
-      appendInlineIcon(icon, options.icon);
+      if (options.emotionFace) appendEmotionAnimal(icon, options.emotionFace);
+      else appendInlineIcon(icon, options.icon);
     }
     const copy = button.createSpan({ cls: "time-list-life-chip-copy" });
     copy.createSpan({ cls: "time-list-life-chip-label", text: label });
@@ -1242,13 +1330,15 @@ class DailyTimeListPlugin extends Plugin {
     row.createSpan({ cls: "time-list-life-choice-label", text: label });
     const choices = row.createDiv({ cls: "time-list-life-chips" });
     const icons = {
-      精力: { low: "battery-low", medium: "battery-medium", high: "battery-full" },
+      精力: Object.fromEntries(LIFE_ENERGY_LEVELS.map(([key, , icon]) => [key, icon])),
+
       心情: { low: "frown", medium: "meh", high: "smile", calm: "cloud-sun", anxious: "heart-pulse", irritable: "angry", sad: "cloud-rain" },
       昨晚熬夜了吗: { false: "moon", true: "moon-star" },
       今天早起了吗: { true: "sunrise", false: "sun" },
     };
     const iconOptions = icons[label] || (label.endsWith("熬夜了吗") ? icons.昨晚熬夜了吗 : label.endsWith("早起了吗") ? icons.今天早起了吗 : {});
     for (const [key, text] of options) this.renderLifeChip(choices, text, value === key, () => onChange(value === key ? empty : key), { icon: iconOptions[key] });
+    return row;
   }
 
   getLifeCheckinOptions() {
@@ -1481,48 +1571,31 @@ class DailyTimeListPlugin extends Plugin {
     });
   }
 
-  renderSummaryChart(parent, completed, totalCompleted) {
-    const card = parent.createDiv({ cls: "time-list-summary-card time-list-chart-card" });
-    const head = card.createDiv({ cls: "time-list-card-head" });
-    appendInlineIcon(head, "pie-chart");
-    head.createEl("strong", { text: "今日时间分布" });
 
-    const chartTasks = completed
-      .map((task) => ({ ...task, chartMinutes: Number(task.actualMinutes) || getVisibleTaskMinutes(task) }))
-      .filter((task) => task.chartMinutes > 0)
-      .sort((a, b) => b.chartMinutes - a.chartMinutes);
-
-    const shell = card.createDiv({ cls: "time-list-chart-shell" });
-    const chart = shell.createDiv({ cls: "time-list-chart" });
-    chart.innerHTML = renderPieSvg(chartTasks, totalCompleted);
-
-    const bars = shell.createDiv({ cls: "time-list-bars" });
-    if (chartTasks.length === 0) {
-      bars.createDiv({
-        cls: "time-list-empty time-list-empty--compact",
-        text: "还没有可统计的完成时长。",
-      });
+  renderSummaryChart(parent, chartTasks, totalCompleted, mode = "ring") {
+    const card = parent.createDiv({ cls: "time-list-review-section time-list-review-study" });
+    const head = this.renderReviewHeader(card, "学习", "book-open");
+    if (mode === "bars") head.createEl("strong", { cls: "time-list-review-total", text: formatCompactMinutes(totalCompleted) });
+    if (!chartTasks.length) {
+      card.createDiv({ cls: "time-list-review-empty", text: "暂无完成时长" });
       return;
     }
-
+    const shell = card.createDiv({ cls: mode === "ring" ? "time-list-review-ring-layout" : "time-list-review-bars-layout" });
+    if (mode === "ring") {
+      const chart = shell.createDiv({ cls: "time-list-review-ring" });
+      chart.innerHTML = renderPieSvg(chartTasks, totalCompleted);
+    }
+    const list = shell.createDiv({ cls: mode === "ring" ? "time-list-review-legend" : "time-list-review-bars" });
     chartTasks.forEach((task, index) => {
-      const row = bars.createDiv({ cls: "time-list-bar" });
-      const label = row.createDiv({ cls: "time-list-bar-label" });
-      const title = label.createDiv({ cls: "time-list-bar-title" });
-      title.createEl("i", {
-        attr: { style: `background:${PIE_COLORS[index % PIE_COLORS.length]}` },
-      });
-      title.createSpan({ text: task.title });
-      label.createSpan({
-        text: `${formatMinutes(task.chartMinutes)} · ${formatPercent(task.chartMinutes, totalCompleted)}`,
-      });
-
-      const track = row.createDiv({ cls: "time-list-bar-track" });
-      track.createDiv({
-        cls: "time-list-bar-fill",
-        attr: {
-          style: `width:${Math.max(4, Math.round((task.chartMinutes / totalCompleted) * 100))}%;background:${PIE_COLORS[index % PIE_COLORS.length]}`,
-        },
+      const color = PIE_COLORS[index % PIE_COLORS.length];
+      const row = list.createDiv({ cls: "time-list-review-task" });
+      const label = row.createDiv({ cls: "time-list-review-task-label" });
+      label.createEl("i", { cls: "time-list-review-dot", attr: { style: "background:" + color } });
+      label.createSpan({ cls: "time-list-review-task-name", text: task.title });
+      label.createSpan({ cls: "time-list-review-row-value", text: formatCompactMinutes(task.chartMinutes) });
+      if (mode === "bars") row.createDiv({ cls: "time-list-review-track" }).createDiv({
+        cls: "time-list-review-fill",
+        attr: { style: "width:" + (task.chartMinutes / totalCompleted * 100) + "%;background:" + color, title: formatPercent(task.chartMinutes, totalCompleted) },
       });
     });
   }
@@ -3518,6 +3591,8 @@ function normalizeLifeRecord(record = {}) {
     footBath: record?.footBath === true,
     checkins: normalizeDailyCheckins(record?.checkins),
     energy: ["low", "medium", "high"].includes(record?.energy) ? record.energy : "",
+    energyState: LIFE_ENERGY_STATES.some(([key]) => key === record?.energyState) ? record.energyState : "",
+    energyLevel: LIFE_ENERGY_LEVELS.some(([key]) => key === record?.energyLevel) ? record.energyLevel : "",
     mood: LIFE_MOOD_OPTIONS.some(([key]) => key === record?.mood) ? record.mood : "",
     emotions: normalizeLifeEmotions(record?.emotions),
     exercise: {
@@ -3530,9 +3605,16 @@ function normalizeLifeRecord(record = {}) {
       return [key, {
         source: sources.has(meal.source) ? meal.source : "",
         quality: qualities.has(meal.quality) ? meal.quality : "",
+        ...(sources.has(meal.source) && meal.source && meal.source !== "skip" && normalizeMealCalories(meal.calories) !== undefined ? { calories: normalizeMealCalories(meal.calories) } : {}),
       }];
     })),
   };
+}
+
+function normalizeMealCalories(value) {
+  if (value === null || value === undefined || String(value).trim() === "") return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : undefined;
 }
 
 function normalizeLifeEmotions(value) {
@@ -3547,7 +3629,7 @@ function normalizeLifeTime(value) {
 
 function hasLifeRecord(record) {
   const normalized = normalizeLifeRecord(record);
-  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.mood || normalized.emotions.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
+  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
     const meal = normalized.meals[key];
     return meal.source || meal.quality;
   }));
@@ -3579,11 +3661,14 @@ function buildLifeRecordBlock(record, date) {
   if (details.length > 0) {
     lines.push(`> ${details.join(" · ")}`);
   }
+  if (normalized.energyLevel) lines.push(`> 精力等级：${LIFE_ENERGY_LEVELS.find(([key]) => key === normalized.energyLevel)[1]}`);
+  if (normalized.energyState) lines.push(`> 精力状态：${LIFE_ENERGY_STATES.find(([key]) => key === normalized.energyState)[1]}`);
   if (normalized.emotions.length) lines.push(`> 情绪：${LIFE_EMOTION_OPTIONS.filter(([key]) => normalized.emotions.includes(key)).map(([, label]) => label).join("、")}`);
   LIFE_MEALS.forEach(([key, label]) => {
     const meal = normalized.meals[key];
     if (meal.source || meal.quality) {
       lines.push(`> ${label}：${lifeMealSourceText(meal.source)}${meal.quality ? `（${lifeMealQualityText(meal.quality)}）` : ""}`);
+      if (meal.calories !== undefined) lines.push(`> ${label}热量：${meal.calories} kcal`);
     }
   });
   if (normalized.exercise.type) lines.push(`> 运动项目：${normalized.exercise.type}`);
@@ -3615,6 +3700,7 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     meals[key] = {
       source: { "自己做饭": "home", "食堂": "canteen", "点外卖": "takeout", "外出吃": "out", "未吃": "skip" }[value.replace(/（.*$/, "")] || "",
       quality: value.includes("均衡") ? "balanced" : value.includes("偏油/重口") ? "heavy" : value.includes("随便应付") ? "quick" : "",
+      calories: normalizeMealCalories(exerciseValueOf(label + "热量").replace(/\s*kcal$/i, "")),
     };
   });
   return normalizeLifeRecord({
@@ -3626,6 +3712,8 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     footBath: exerciseValueOf("泡脚") === "已完成",
     checkins,
     energy: { 低: "low", 中: "medium", 高: "high" }[valueOf("精力")] || "",
+    energyState: LIFE_ENERGY_STATES.find(([, label]) => label === exerciseValueOf("精力状态"))?.[0] || "",
+    energyLevel: LIFE_ENERGY_LEVELS.find(([, label]) => label === exerciseValueOf("精力等级"))?.[0] || "",
     mood: LIFE_MOOD_OPTIONS.find(([, label]) => label === valueOf("心情"))?.[0] || { 低: "low", 中: "medium", 高: "high" }[valueOf("心情")] || "",
     emotions: exerciseValueOf("情绪").split(/[、，,]/).map((label) => LIFE_EMOTION_OPTIONS.find(([, text]) => text === label.trim())?.[0]).filter(Boolean),
     exercise: {
@@ -3645,9 +3733,13 @@ function buildLifeChartDays(records, month, today = todayKey()) {
   const byDate = new Map(normalizeLifeRecordList(records).map((record) => [record.date, record]));
   return getDatesInMonth(month).map((date) => {
     const record = date <= today ? byDate.get(date) : null;
+    const level = LIFE_ENERGY_LEVELS.find(([key]) => key === record?.energyLevel);
     return {
       date, future: date > today, hasRecord: Boolean(record),
-      energy: record?.energy ? lifeLevelScore(record.energy) : null,
+      legacyEnergy: record?.energy || "",
+      energy: level?.[3] ?? ({ low: 2, medium: 3, high: 4 })[record?.energy] ?? null,
+      energyLabel: level?.[1] || (record?.energy ? `旧等级：${lifeLevelText(record.energy)}` : ""),
+      energyState: record?.energyState || "",
       emotions: record?.emotions || [],
       legacyMood: record?.mood || "",
     };
@@ -3676,32 +3768,49 @@ function calculateLifeWeekRate(records, today = todayKey()) {
 }
 
 function renderLifeTrendSvg(points, title, labels) {
-  const width = 320, height = 136;
-  const left = 36, right = 306, top = 18, bottom = 102;
+  const width = 320, height = 54;
+  const left = 6, right = 314, top = 6, bottom = 48;
   const x = (index) => left + (right - left) * index / Math.max(1, points.length - 1);
-  const y = (value) => bottom - (value - 1) * (bottom - top) / 2;
+  const y = (value) => bottom - (value - 1) * (bottom - top) / Math.max(1, labels.length - 1);
   const paths = [];
-  const dots = [];
-  let segment = "";
+  const hitAreas = [];
+  let segment = [];
   const descriptions = [];
+  const flush = () => {
+    if (!segment.length) return;
+    const first = segment[0];
+    if (segment.length === 1) {
+      // A lone recorded day remains visible without a circular point marker.
+      paths.push(`M${Math.max(left, first.x - 2).toFixed(2)},${first.y.toFixed(2)} L${Math.min(right, first.x + 2).toFixed(2)},${first.y.toFixed(2)}`);
+    } else {
+      let path = `M${first.x.toFixed(2)},${first.y.toFixed(2)}`;
+      for (let i = 1; i < segment.length; i++) {
+        const a = segment[i - 1], b = segment[i];
+        if (a.y !== b.y) {
+          // Short level holds and a sharp transition, without invented peaks.
+          const step = b.x - a.x;
+          path += ` L${(a.x + step * .18).toFixed(2)},${a.y.toFixed(2)} L${(b.x - step * .18).toFixed(2)},${b.y.toFixed(2)}`;
+        }
+        path += ` L${b.x.toFixed(2)},${b.y.toFixed(2)}`;
+      }
+      paths.push(path);
+    }
+    segment = [];
+  };
   points.forEach((point, index) => {
-    if (![1, 2, 3].includes(point.value)) {
-      if (segment) paths.push(segment);
-      segment = "";
+    if (!Number.isInteger(point.value) || point.value < 1 || point.value > labels.length) {
+      flush();
       return;
     }
-    const px = x(index).toFixed(2), py = y(point.value).toFixed(2);
-    segment += `${segment ? " L" : "M"}${px},${py}`;
+    const px = x(index), py = y(point.value);
+    segment.push({ x: px, y: py });
     const description = `${point.date}：${point.label || labels[point.value - 1]}`;
     descriptions.push(description);
-    dots.push(`<circle cx="${px}" cy="${py}" r="3.2" fill="currentColor"><title>${escapeHtml(description)}</title></circle>`);
+    hitAreas.push(`<rect data-trend-point="true" x="${(px - 4).toFixed(2)}" y="${(py - 5).toFixed(2)}" width="8" height="10" fill="transparent" stroke="none"><title>${escapeHtml(description)}</title></rect>`);
   });
-  if (segment) paths.push(segment);
-  const axes = labels.map((label, index) => `<line x1="${left}" x2="${right}" y1="${y(index + 1)}" y2="${y(index + 1)}" class="time-list-life-svg-grid"/><text x="26" y="${y(index + 1) + 4}" text-anchor="end" class="time-list-life-svg-label">${escapeHtml(label)}</text>`).join("");
-  const ticks = [...new Set([0, 7, 14, 21, points.length - 1])].filter((index) => index >= 0 && index < points.length);
+  flush();
   return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(`${title}每日变化。空白表示未记录。${descriptions.join('；')}`)}">
-    ${axes}${ticks.map((index) => `<text x="${x(index)}" y="126" text-anchor="middle" class="time-list-life-svg-label">${Number(points[index].date.slice(8))}日</text>`).join("")}
-    ${paths.map((path) => `<path d="${path}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`).join("")}${dots.join("")}
+    ${paths.map((path) => `<path d="${path}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="3" class="time-list-life-ecg-trace"/>`).join("")}${hitAreas.join("")}
   </svg>`;
 }
 
@@ -3727,7 +3836,9 @@ function buildLifeSummary(records, month = "") {
   const mealCounts = { home: 0, canteen: 0, takeout: 0, out: 0, skip: 0 };
   const mealQualityCounts = { balanced: 0, heavy: 0, quick: 0 };
   const mealSlotCounts = { breakfast: 0, lunch: 0, dinner: 0 };
-  const energyCounts = { low: 0, medium: 0, high: 0 };
+  const energyStateDates = Object.fromEntries(LIFE_ENERGY_STATES.map(([key]) => [key, new Set()]));
+  const energyStateDays = new Set();
+  const legacyEnergyDays = new Set();
   const emotionDates = Object.fromEntries(LIFE_EMOTION_OPTIONS.map(([key]) => [key, new Set()]));
   const emotionDays = new Set();
   const legacyMoodDays = new Set();
@@ -3739,9 +3850,9 @@ function buildLifeSummary(records, month = "") {
   let earlyWakeDays = 0;
   let fullMealRecordDays = 0;
   let skippedMealDays = 0;
-  let energyDays = 0;
 
-  let totalEnergyScore = 0;
+
+
 
   const lateSleepDates = new Set();
   const checkinCounts = Object.create(null);
@@ -3752,10 +3863,10 @@ function buildLifeSummary(records, month = "") {
     if (record.earlyRise ?? (wake >= 0 && wake <= 7 * 60)) {
       earlyWakeDays += 1;
     }
-    if (record.energy && energyCounts[record.energy] !== undefined) {
-      energyCounts[record.energy] += 1;
-      energyDays += 1;
-      totalEnergyScore += lifeLevelScore(record.energy);
+    if (record.energy) legacyEnergyDays.add(record.date);
+    if (record.energyState) {
+      energyStateDates[record.energyState].add(record.date);
+      energyStateDays.add(record.date);
     }
     if (record.mood) legacyMoodDays.add(record.date);
     if (record.emotions.length) emotionDays.add(record.date);
@@ -3828,13 +3939,15 @@ function buildLifeSummary(records, month = "") {
     mealSlotCounts,
     fullMealRecordDays,
     skippedMealDays,
-    energyCounts,
+    energyStateCounts: Object.fromEntries(LIFE_ENERGY_STATES.map(([key]) => [key, energyStateDates[key].size])),
+    energyStateDays: energyStateDays.size,
+    legacyEnergyDays: legacyEnergyDays.size,
     emotionCounts: Object.fromEntries(LIFE_EMOTION_OPTIONS.map(([key]) => [key, emotionDates[key].size])),
     emotionDays: emotionDays.size,
     legacyMoodDays: legacyMoodDays.size,
-    energyDays,
 
-    averageEnergyScore: energyDays ? totalEnergyScore / energyDays : 0,
+
+
 
     trackedMeals,
     trackedMealQualities,
@@ -4075,11 +4188,11 @@ function renderPieSvg(tasks, total) {
   }
 
   const center = 60;
-  const outerRadius = 52;
-  const innerRadius = 32;
+  const outerRadius = 57;
+  const innerRadius = 43;
   let startAngle = -90;
   const slices = tasks.length === 1
-    ? `<circle cx="${center}" cy="${center}" r="${outerRadius}" fill="${PIE_COLORS[0]}" />`
+    ? `<circle cx="${center}" cy="${center}" r="${(outerRadius + innerRadius) / 2}" fill="none" stroke="${PIE_COLORS[0]}" stroke-width="${outerRadius - innerRadius}" />`
     : tasks.map((task, index) => {
       const minutes = Number(task.chartMinutes) || 0;
       const angle = (minutes / total) * 360;
@@ -4091,13 +4204,11 @@ function renderPieSvg(tasks, total) {
   return `
     <div class="time-list-pie">
       <svg viewBox="0 0 120 120" role="img" aria-label="今日任务时间分布饼图">
-        <circle cx="${center}" cy="${center}" r="${outerRadius}" fill="var(--background-modifier-border-hover)" />
         ${slices}
-        <circle cx="${center}" cy="${center}" r="${innerRadius}" fill="var(--background-primary)" />
       </svg>
       <div class="time-list-pie-center">
-        <strong>${escapeHtml(formatMinutes(total))}</strong>
-        <span>完成用时</span>
+        <strong>${escapeHtml(formatCompactMinutes(total))}</strong>
+        <span>学习时长</span>
       </div>
     </div>
   `;
@@ -4232,6 +4343,36 @@ function addIconTextButton(parent, iconName, label, onClick, extraClass = "") {
   button.setAttribute("aria-label", label);
   button.setAttribute("title", label);
   return button;
+}
+
+/* Original tiny bear faces. The same drawing is used in the picker and calendar.
+ * All SVG fragments and colours below are static; no note text is interpolated. */
+const LIFE_ANIMAL_FACES = {
+  joy: ["#F4C982", '<path d="M8.8 14.8q2-3 4 0m6.4 0q2-3 4 0"/><path d="M11.7 19q4.3 4.6 8.6 0z" fill="#604A44"/><path d="M13.3 21.2q2.7 1.6 5.4 0" stroke="#F7DDC6"/>'],
+  satisfaction: ["#BDD7B5", '<path d="M8.7 15q2.2 2 4.4 0m6 0q2.2 2 4.4 0"/><path d="M13 20q3 2.2 6 0"/>'],
+  anticipation: ["#F4DDA2", '<path d="M9 11.9q2-1.5 4 0m6 0q2-1.5 4 0"/><circle cx="11" cy="15.4" r="1.8" fill="#604A44" stroke="none"/><circle cx="21" cy="15.4" r="1.8" fill="#604A44" stroke="none"/><path d="M13.7 20.1q2.3 2.4 4.6 0"/><circle cx="10.5" cy="14.9" r=".55" fill="#FFF" stroke="none"/><circle cx="20.5" cy="14.9" r=".55" fill="#FFF" stroke="none"/>'],
+  anxiety: ["#D9C8EB", '<path d="M8.8 12.5l4-1.6m6.4 0 4 1.6"/><path d="M10.9 15.5v.9m10.2-.9v.9" stroke-width="2.4"/><path d="M12.6 21.1l1.7-1.5 1.8 1.1 1.8-1.1 1.7 1.5"/><path d="M25 12.2q-2.4 3 0 3.2q2.3-.2 0-3.2z" fill="#8BB4D5" stroke="none"/>'],
+  anger: ["#EFAFA6", '<path d="M8.6 11.8l4.4 2.1m10.4-2.1L19 13.9" stroke-width="1.9"/><path d="M11 15.7v.7m10-.7v.7" stroke-width="2.3"/><path d="M12.3 21.4q3.7-3.6 7.4 0"/>'],
+  sadness: ["#B9D5E9", '<path d="M9 12.9l4-1.7m6 0 4 1.7"/><path d="M11 15.7v.7m10-.7v.7" stroke-width="2.2"/><path d="M13 21.3q3-3 6 0"/><path d="M9.2 17.4q-2.4 3.6 0 3.9q2.4-.3 0-3.9z" fill="#629BC8" stroke="none"/>'],
+  disappointment: ["#D7C4B5", '<path d="M8.8 13.2q2.1-.7 4.4 0m5.6 0q2.3-.7 4.4 0"/><path d="M8.7 16q2.3 1.5 4.6 0m5.4 0q2.3 1.5 4.6 0"/><path d="M13.4 21q2.6-1.8 5.2 0"/>'],
+  disgust: ["#C8D7A5", '<path d="M8.7 13.1l4.3 1.8-3.9 1.8m14.2-3.6L19 14.9l3.9 1.8"/><path d="M14.5 18.1q1.5-1.1 3 0"/><path d="M12.5 21.4q3.8-2.9 7.1-1.1"/>'],
+  loneliness: ["#D7C6E3", '<path d="M9.5 13q1.5-1 3.4 0m6.2 0q1.9-1 3.4 0"/><path d="M10 16.4h.4m9.5 0h.4" stroke-width="2.5"/><ellipse cx="16" cy="21" rx="1.5" ry=".9"/>'],
+  boredom: ["#D3D4D9", '<path d="M8.5 14.4h5m5 0h5"/><path d="M11 15.7v.8m10-.8v.8" stroke-width="2.1"/><path d="M13 21h6"/>'],
+  neutral: ["#DCCCB9", '<path d="M11 15.3v.8m10-.8v.8" stroke-width="2.3"/><path d="M13.5 20h5"/>'],
+};
+
+function appendEmotionAnimal(parent, key) {
+  const art = LIFE_ANIMAL_FACES[key] || LIFE_ANIMAL_FACES.neutral;
+  const [tone, expression] = art;
+  const face = parent.createSpan({ cls: "time-list-emotion-animal", attr: { "data-face": key, "aria-hidden": "true" } });
+  face.innerHTML = `<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#604A44" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">
+    <circle cx="8" cy="7" r="4.5" fill="${tone}"/><circle cx="24" cy="7" r="4.5" fill="${tone}"/>
+    <ellipse cx="16" cy="17.5" rx="12.6" ry="11.4" fill="${tone}"/>
+    <ellipse cx="16" cy="20.4" rx="5.6" ry="4.1" fill="#FFF8ED" stroke="none" opacity=".42"/>
+    <ellipse cx="7.8" cy="19" rx="2" ry="1" fill="#F1A39C" stroke="none" opacity=".48"/><ellipse cx="24.2" cy="19" rx="2" ry="1" fill="#F1A39C" stroke="none" opacity=".48"/>
+    ${expression}
+  </svg>`;
+  return face;
 }
 
 function appendInlineIcon(parent, iconName) {
@@ -4635,7 +4776,7 @@ function parseVisible(visible, previous) {
       records.push(current); field = null; continue;
     }
     if (current) {
-      const measurement = /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
+      const measurement = /^  - 指标 (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line) || /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
       if (measurement) {
         const value = options.numeric(measurement[2], "指标");
         (current.measurements ||= []).push({ name: unescapeText(measurement[1]), unit: unescapeText(measurement[3] || ""), value });
@@ -5301,7 +5442,6 @@ const SECTIONS = [
 function renderRecordsPanel(parent, selectedTab, onSelect, plugin, iconButton) {
   const selected = SECTIONS.find((section) => section.key === selectedTab) || SECTIONS[0];
   const panel = parent.createDiv({ cls: "time-list-records" });
-  panel.createEl("h3", { text: "记录" });
   const tabs = panel.createDiv({ cls: "time-list-records-tabs", attr: { role: "tablist", "aria-label": "记录类型" } });
   SECTIONS.forEach((section) => {
     const active = selected.key === section.key;
