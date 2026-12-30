@@ -964,11 +964,9 @@ class DailyTimeListPlugin extends Plugin {
     const habitSection = checkin.createDiv({ cls: "time-list-life-habits" });
     const habitHead = habitSection.createDiv({ cls: "time-list-life-subhead" });
     habitHead.createEl("strong", { text: "每日小事" });
-    const completed = Number(isLifeExerciseDone(record)) + Number(record.footBath) + names.filter((name) => record.checkins.includes(name)).length;
-    habitHead.createSpan({ cls: "time-list-life-progress", text: `已完成 ${completed} / ${names.length + 2}` });
+    const completed = names.filter((name) => record.checkins.includes(name)).length;
+    habitHead.createSpan({ cls: "time-list-life-progress", text: `已完成 ${completed} / ${names.length}` });
     const habits = habitSection.createDiv({ cls: "time-list-life-habit-grid" });
-    this.renderLifeChip(habits, "运动", isLifeExerciseDone(record), () => update((next) => { next.exercised = !isLifeExerciseDone(next); }), { tile: true, icon: "dumbbell" });
-    this.renderLifeChip(habits, "泡脚", record.footBath, () => update((next) => { next.footBath = !next.footBath; }), { tile: true, icon: "droplets" });
     for (const name of names) {
       this.renderLifeChip(habits, name, record.checkins.includes(name), () => update((next) => {
         next.checkins = next.checkins.includes(name) ? next.checkins.filter((item) => item !== name) : [...next.checkins, name];

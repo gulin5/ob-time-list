@@ -257,7 +257,7 @@ test("自动保存失败可重试，遇到外部修改保留草稿并不覆盖",
 test("生活界面仅点选打卡，三餐与作息放在一起，无时间和运动表单", async () => {
   const plugin = new Plugin();
   plugin.settings = { dailyFolder: "Daily", dailyCheckins: ["阅读"] };
-  plugin.state = { lifeRecords: {} };
+  plugin.state = { lifeRecords: { [h.todayKey()]: h.normalizeLifeRecord({ exercised: true, footBath: true }) } };
   plugin.lifeDrafts = new Map();
   plugin.lifeMonth = "2026-09";
   plugin.render = () => {};
@@ -283,9 +283,11 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   await click("早起了");
   await click("高");
   await click("好");
-  await click("运动");
-  await click("泡脚");
+  assert.equal(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "运动"), undefined);
+  assert.equal(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "泡脚"), undefined);
+  assert.equal(render().find((el) => el.options.cls === "time-list-life-progress").options.text, "已完成 0 / 1");
   await click("阅读");
+  assert.equal(render().find((el) => el.options.cls === "time-list-life-progress").options.text, "已完成 1 / 1");
   assert.ok(render().find((el) => el.options.text === "已记录"));
   plugin.lifeSavedFeedback.until = Date.now() - 1;
   assert.equal(render().find((el) => el.options.text === "已记录"), undefined);
@@ -299,9 +301,9 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   assert.deepEqual(plain(record.checkins), ["阅读"]);
   await click("熬夜了");
   await click("熬夜了");
-  await click("泡脚");
+  // Further edits must preserve the historical exercise and foot-bath values.
   assert.equal(Object.values(plugin.state.lifeRecords)[0].lateNight, null);
-  assert.equal(Object.values(plugin.state.lifeRecords)[0].footBath, false);
+  assert.equal(Object.values(plugin.state.lifeRecords)[0].footBath, true);
   const quality = () => render().find((el) => el.options.attr?.["aria-label"] === "早餐感受");
   assert.equal(quality(), undefined);
   await click("自己做饭");
@@ -326,7 +328,7 @@ test("日期入口和图表日历都能补记，今天与昨天独立，拒绝�
   const plugin = new Plugin();
   const today = h.todayKey();
   const yesterday = h.shiftDateKey(today, -1);
-  plugin.settings = { dailyFolder: "Daily", dailyCheckins: [] };
+  plugin.settings = { dailyFolder: "Daily", dailyCheckins: ["阅读"] };
   plugin.state = { lifeRecords: { [today]: h.normalizeLifeRecord({ mood: "high" }), [yesterday]: h.normalizeLifeRecord({ checkins: ["旧选项"], mood: "low" }) } };
   plugin.lifeDrafts = new Map();
   plugin.lifeMonth = today.slice(0, 7);
@@ -340,9 +342,9 @@ test("日期入口和图表日历都能补记，今天与昨天独立，拒绝�
   assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "打卡日期").value, yesterday);
   assert.equal(button("旧选项").options.attr["aria-pressed"], "true");
   assert.equal(button("差").options.attr["aria-pressed"], "true");
-  await button("泡脚").events.click();
-  assert.equal(plugin.state.lifeRecords[yesterday].footBath, true);
-  assert.equal(plugin.state.lifeRecords[today].footBath, false);
+  await button("阅读").events.click();
+  assert.deepEqual(plain(plugin.state.lifeRecords[yesterday].checkins), ["旧选项", "阅读"]);
+  assert.deepEqual(plain(plugin.state.lifeRecords[today].checkins), []);
   button("回到今天打卡").events.click();
   assert.equal(button("好").options.attr["aria-pressed"], "true");
   assert.equal(plugin.selectLifeDate(h.shiftDateKey(today, 1)), false);
@@ -356,8 +358,8 @@ test("日期入口和图表日历都能补记，今天与昨天独立，拒绝�
   assert.ok(day);
   day.events.click();
   assert.equal(plugin.lifeDate, "2024-02-28");
-  await button("运动").events.click();
-  assert.equal(plugin.state.lifeRecords["2024-02-28"].exercised, true);
+  await button("阅读").events.click();
+  assert.deepEqual(plain(plugin.state.lifeRecords["2024-02-28"].checkins), ["阅读"]);
 });
 
 test("图表按月逐日呈现，漏记保持空白，未来记录不进入图表", () => {
