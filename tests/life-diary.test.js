@@ -13,7 +13,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
-module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate };`, context);
+module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -181,11 +181,12 @@ test("重复同步生活打卡只替换打卡区块，保留日记和任务", as
 
 test("快捷打卡完整往返，未熬夜与未记录区分，兼容旧心情", () => {
   for (const lateNight of [true, false, null]) {
-    for (const mood of ["low", "medium", "high"]) {
+    for (const mood of ["low", "medium", "high", "calm", "anxious", "irritable", "sad"]) {
       const record = { lateNight, earlyRise: lateNight, mood, energy: "high", exercised: true, footBath: true,
         checkins: ["阅读", "阅读", '拉伸 · 心情：差 $& "引号"', "__proto__"] };
       const block = h.buildLifeRecordBlock(record, "2026-09-08");
       assert.deepEqual(plain(h.parseLifeRecordBlock(block, "2026-09-08")), plain(h.normalizeLifeRecord(record)));
+      assert.equal(h.parseLifeRecordBlock(block, "2026-09-08").mood, mood);
     }
   }
   assert.equal(h.hasLifeRecord({ lateNight: false }), true);
@@ -254,7 +255,7 @@ test("自动保存失败可重试，遇到外部修改保留草稿并不覆盖",
   assert.match(plugin.lifeDrafts.get(key).error, /已被修改/);
 });
 
-test("生活界面仅点选打卡，三餐与作息放在一起，无时间和运动表单", async () => {
+test("生活界面合并作息与状态，饮食独立录入且保留原数据", async () => {
   const plugin = new Plugin();
   plugin.settings = { dailyFolder: "Daily", dailyCheckins: ["阅读"] };
   plugin.state = { lifeRecords: { [h.todayKey()]: h.normalizeLifeRecord({ exercised: true, footBath: true }) } };
@@ -263,8 +264,9 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   plugin.render = () => {};
   plugin.syncLifeRecordToDailyNote = async (date, record) => { plugin.state.lifeRecords[date] = h.normalizeLifeRecord(record); };
   const render = () => { const root = new Element(); plugin.renderLife(root); return root; };
-  const click = async (label) => {
-    const button = render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label);
+  const renderMeals = () => { const root = new Element(); h.renderRecordsPanel(root, "meals", () => {}, plugin); return root; };
+  const click = async (label, view = render) => {
+    const button = view().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label);
     assert.ok(button, label);
     await button.events.click();
   };
@@ -272,17 +274,28 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   assert.equal(root.find((el) => el.tag === "select"), undefined);
   assert.equal(root.find((el) => (el.tag === "input" && el.options.attr?.type !== "date") || el.tag === "textarea"), undefined);
   assert.equal(root.find((el) => el.options.text === "补充详情（可选）"), undefined);
-  const routine = root.find((el) => el.options.cls === "time-list-life-routine");
-  for (const label of ["昨晚熬夜了吗", "今天早起了吗", "早餐", "午餐", "晚餐"]) assert.ok(routine.find((el) => el.options.attr?.["aria-label"] === label));
-  assert.equal(routine.find((el) => el.tag === "details"), undefined);
+  const states = root.find((el) => el.options.cls === "time-list-life-states");
+  for (const label of ["昨晚熬夜了吗", "今天早起了吗", "精力", "情绪"]) assert.ok(states.find((el) => el.options.attr?.["aria-label"] === label));
+  for (const label of ["早餐", "午餐", "晚餐"]) {
+    assert.equal(root.find((el) => el.options.attr?.["aria-label"] === label), undefined);
+    assert.ok(renderMeals().find((el) => el.options.attr?.["aria-label"] === label));
+  }
+  assert.equal(states.find((el) => el.tag === "details"), undefined);
   const checkin = root.find((el) => el.options.cls === "time-list-summary-card time-list-life-checkin");
   const groups = checkin.children.map((el) => el.options.cls);
-  assert.ok(groups.indexOf("time-list-life-states") < groups.indexOf("time-list-life-habits"));
-  assert.ok(groups.indexOf("time-list-life-habits") < groups.indexOf("time-list-life-routine"));
+  assert.ok(groups.indexOf("time-list-life-state-section") < groups.indexOf("time-list-life-habits"));
+  assert.equal(groups.includes("time-list-life-routine"), false);
   await click("没有熬夜");
   await click("早起了");
   await click("高");
-  await click("好");
+  for (const [label, key] of [["喜悦", "joy"], ["焦虑", "anxiety"], ["愤怒", "anger"]]) {
+    await click(label);
+    assert.deepEqual(plain(Object.values(plugin.state.lifeRecords)[0].emotions), [key]);
+  }
+  await click("愤怒");
+  assert.deepEqual(plain(Object.values(plugin.state.lifeRecords)[0].emotions), []);
+  await click("焦虑");
+  assert.deepEqual(plain(Object.values(plugin.state.lifeRecords)[0].emotions), ["anxiety"]);
   assert.equal(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "运动"), undefined);
   assert.equal(render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "泡脚"), undefined);
   assert.equal(render().find((el) => el.options.cls === "time-list-life-progress").options.text, "已完成 0 / 1");
@@ -295,7 +308,8 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   assert.equal(record.lateNight, false);
   assert.equal(record.earlyRise, true);
   assert.equal(record.energy, "high");
-  assert.equal(record.mood, "high");
+  assert.equal(record.mood, "");
+  assert.deepEqual(plain(record.emotions), ["anxiety"]);
   assert.equal(record.exercised, true);
   assert.equal(record.footBath, true);
   assert.deepEqual(plain(record.checkins), ["阅读"]);
@@ -304,22 +318,22 @@ test("生活界面仅点选打卡，三餐与作息放在一起，无时间和�
   // Further edits must preserve the historical exercise and foot-bath values.
   assert.equal(Object.values(plugin.state.lifeRecords)[0].lateNight, null);
   assert.equal(Object.values(plugin.state.lifeRecords)[0].footBath, true);
-  const quality = () => render().find((el) => el.options.attr?.["aria-label"] === "早餐感受");
+  const quality = () => renderMeals().find((el) => el.options.attr?.["aria-label"] === "早餐感受");
   assert.equal(quality(), undefined);
-  await click("自己做饭");
+  await click("自己做饭", renderMeals);
   assert.ok(quality());
-  assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "午餐感受"), undefined);
-  await click("均衡");
+  assert.equal(renderMeals().find((el) => el.options.attr?.["aria-label"] === "午餐感受"), undefined);
+  await click("均衡", renderMeals);
   assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "balanced");
-  await click("均衡");
+  await click("均衡", renderMeals);
   assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
-  await click("偏油/重口");
-  await click("未吃");
+  await click("偏油/重口", renderMeals);
+  await click("未吃", renderMeals);
   assert.equal(quality(), undefined);
   assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
-  await click("自己做饭");
-  await click("随便应付");
-  await click("自己做饭");
+  await click("自己做饭", renderMeals);
+  await click("随便应付", renderMeals);
+  await click("自己做饭", renderMeals);
   assert.equal(quality(), undefined);
   assert.equal(Object.values(plugin.state.lifeRecords)[0].meals.breakfast.quality, "");
 });
@@ -341,12 +355,12 @@ test("日期入口和图表日历都能补记，今天与昨天独立，拒绝�
   assert.equal(plugin.lifeDate, yesterday);
   assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "打卡日期").value, yesterday);
   assert.equal(button("旧选项").options.attr["aria-pressed"], "true");
-  assert.equal(button("差").options.attr["aria-pressed"], "true");
+  assert.ok(render().find((el) => el.options.text === "旧心情：差（原记录）"));
   await button("阅读").events.click();
   assert.deepEqual(plain(plugin.state.lifeRecords[yesterday].checkins), ["旧选项", "阅读"]);
   assert.deepEqual(plain(plugin.state.lifeRecords[today].checkins), []);
   button("回到今天打卡").events.click();
-  assert.equal(button("好").options.attr["aria-pressed"], "true");
+  assert.ok(render().find((el) => el.options.text === "旧心情：好（原记录）"));
   assert.equal(plugin.selectLifeDate(h.shiftDateKey(today, 1)), false);
   assert.equal(plugin.selectLifeDate("2026-02-30"), false);
   const dateInput = render().find((el) => el.options.attr?.["aria-label"] === "打卡日期");
@@ -362,6 +376,78 @@ test("日期入口和图表日历都能补记，今天与昨天独立，拒绝�
   assert.deepEqual(plain(plugin.state.lifeRecords["2024-02-28"].checkins), ["阅读"]);
 });
 
+test("饮食面板可独立选日期，读取旧三餐并保存到对应日记，生活状态不受影响", async () => {
+  const plugin = new Plugin();
+  const today = h.todayKey();
+  const yesterday = h.shiftDateKey(today, -1);
+  plugin.settings = { dailyFolder: "Daily", dailyCheckins: ["阅读"] };
+  plugin.state = { lifeRecords: {
+    [today]: h.normalizeLifeRecord({ mood: "high" }),
+    [yesterday]: h.normalizeLifeRecord({ energy: "low", checkins: ["阅读"], meals: { breakfast: { source: "home", quality: "balanced" } } }),
+  } };
+  // Use the stored normalized record, including the original meal fields.
+  const before = plain(plugin.getLifeRecord(yesterday));
+  plugin.lifeDrafts = new Map();
+  plugin.render = () => {};
+  plugin.syncLifeRecordToDailyNote = async (date, record) => { plugin.state.lifeRecords[date] = h.normalizeLifeRecord(record); };
+  const render = () => { const root = new Element(); h.renderRecordsPanel(root, "meals", () => {}, plugin); return root; };
+  const button = (label) => render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label);
+  assert.equal(button("后一天饮食").disabled, true);
+  button("补记昨天").events.click();
+  assert.equal(plugin.mealDate, yesterday);
+  assert.equal(plugin.lifeDate, undefined);
+  assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "饮食日期").value, yesterday);
+  const breakfast = render().find((el) => el.options.attr?.["aria-label"] === "早餐");
+  await breakfast.find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === "未吃").events.click();
+  const saved = plain(plugin.getLifeRecord(yesterday));
+  assert.equal(saved.meals.breakfast.source, "skip");
+  assert.equal(saved.meals.breakfast.quality, "");
+  assert.equal(saved.energy, before.energy);
+  assert.deepEqual(saved.checkins, before.checkins);
+  assert.equal(plugin.getLifeRecord(today).meals.breakfast.source, "");
+  assert.equal(plugin.getLifeRecord(today).mood, "high");
+  button("回到今天饮食").events.click();
+  assert.equal(render().find((el) => el.options.attr?.["aria-label"] === "饮食日期").value, today);
+  const picker = render().find((el) => el.options.attr?.["aria-label"] === "饮食日期");
+  picker.value = h.shiftDateKey(today, 1);
+  picker.events.change();
+  assert.equal(picker.value, today);
+});
+
+test("单选情绪在日历格子内叠层显示，替换和取消时同步刷新", async () => {
+  const plugin = new Plugin();
+  const today = h.todayKey();
+  const yesterday = h.shiftDateKey(today, -1);
+  plugin.settings = { dailyFolder: "Daily", dailyCheckins: [] };
+  plugin.state = { lifeRecords: { [today]: h.normalizeLifeRecord({ energy: "high" }) } };
+  plugin.lifeDrafts = new Map();
+  plugin.lifeMonth = today.slice(0, 7);
+  plugin.render = () => {};
+  plugin.syncLifeRecordToDailyNote = async (date, record) => { plugin.state.lifeRecords[date] = h.normalizeLifeRecord(record); };
+  const render = () => { const root = new Element(); plugin.renderLife(root); return root; };
+  const click = async (label) => render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"] === label).events.click();
+  const day = () => render().find((el) => el.tag === "button" && el.options.attr?.["aria-label"]?.startsWith(today + "，"));
+  const badge = () => day().find((el) => el.options.cls === "time-list-life-calendar-emotion");
+  assert.equal(badge(), undefined);
+  await click("喜悦");
+  assert.equal(badge().options.attr["data-emotion"], "joy");
+  assert.match(day().options.cls, /\bhas-emotion\b/);
+  assert.equal(day().children[0].options.cls, "time-list-life-calendar-badge");
+  assert.equal(day().children[1].options.cls, "time-list-life-calendar-number");
+  assert.equal(day().children[1].options.text, String(Number(today.slice(8))));
+  assert.match(day().options.attr.title, /情绪：喜悦/);
+  await click("焦虑");
+  assert.deepEqual(plain(plugin.getLifeRecord(today).emotions), ["anxiety"]);
+  assert.equal(badge().options.attr["data-emotion"], "anxiety");
+  await click("焦虑");
+  assert.deepEqual(plain(plugin.getLifeRecord(today).emotions), []);
+  assert.doesNotMatch(day().options.cls, /\bhas-emotion\b/);
+  assert.equal(badge(), undefined);
+  // Existing multi-select records are not silently migrated on load.
+  plugin.state.lifeRecords[yesterday] = h.normalizeLifeRecord({ emotions: ["joy", "anger"] });
+  assert.deepEqual(plain(plugin.getLifeRecord(yesterday).emotions), ["joy", "anger"]);
+});
+
 test("图表按月逐日呈现，漏记保持空白，未来记录不进入图表", () => {
   const days = h.buildLifeChartDays([
     { date: "2024-02-01", mood: "low" },
@@ -371,15 +457,41 @@ test("图表按月逐日呈现，漏记保持空白，未来记录不进入图�
   ], "2024-02", "2024-02-15");
   assert.equal(days.length, 29);
   assert.equal(days.filter((day) => day.hasRecord).length, 2);
-  assert.equal(days[0].mood, 1);
+  assert.equal(days[0].legacyMood, "low");
   assert.equal(days[0].energy, null);
   assert.equal(days[1].hasRecord, false);
-  assert.equal(days[1].mood, null);
+  assert.deepEqual(plain(days[1].emotions), []);
   assert.equal(days[2].energy, 3);
   assert.equal(days[19].future, true);
   assert.equal(days[19].hasRecord, false);
   assert.equal(h.isValidLifeDate("2024-02-29"), true);
   assert.equal(h.isValidLifeDate("2023-02-29"), false);
+});
+
+test("具体情绪可多选，日记往返不丢失旧心情，概览按不同日期去重计数", () => {
+  const all = ["joy", "satisfaction", "anticipation", "anxiety", "anger", "sadness", "disappointment", "disgust", "loneliness", "boredom"];
+  const input = { mood: "high", energy: "medium", emotions: [...all, "joy"] };
+  const block = h.buildLifeRecordBlock(input, "2024-02-01");
+  assert.match(block, /情绪：喜悦、满足、期待、焦虑、愤怒、悲伤、失望、厌恶、孤独、无聊/);
+  assert.match(block, /心情：好/);
+  const restored = h.parseLifeRecordBlock(block, "2024-02-01");
+  assert.deepEqual(plain(restored.emotions), all);
+  assert.equal(restored.mood, "high");
+  assert.equal(h.hasLifeRecord({ emotions: ["joy"] }), true);
+  const records = [
+    { date: "2024-02-01", mood: "high", emotions: ["joy", "anxiety", "joy"] },
+    { date: "2024-02-01", emotions: ["joy"] },
+    { date: "2024-02-02", emotions: ["joy", "anger"] },
+    { date: "2024-02-03", mood: "low" },
+    { date: "2024-03-01", emotions: ["joy"] },
+  ];
+  const summary = h.buildLifeSummary(records, "2024-02");
+  assert.equal(summary.emotionCounts.joy, 2);
+  assert.equal(summary.emotionCounts.anxiety, 1);
+  assert.equal(summary.emotionCounts.anger, 1);
+  assert.equal(summary.emotionDays, 2);
+  assert.equal(summary.legacyMoodDays, 2);
+  assert.equal("averageMoodScore" in summary, false);
 });
 
 test("折线图不跨漏记日期连线，环形图安全处理空数据与完整占比", () => {

@@ -30,6 +30,10 @@ function renderRecordsPanel(parent, selectedTab, onSelect, plugin, iconButton) {
     exercise.renderExercisePanel(content, plugin, iconButton);
     return;
   }
+  if (selected.key === "meals" && plugin) {
+    plugin.renderMealRecords(content);
+    return;
+  }
   content.createEl("h4", { text: `${selected.label}记录` });
   content.createEl("p", { text: selected.description });
   content.createEl("p", { cls: "time-list-records-status", text: "记录功能待接入，当前仅开放面板切换。" });

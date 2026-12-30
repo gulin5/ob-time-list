@@ -623,12 +623,26 @@
 .time-list-life-chart-empty { color: var(--text-muted); font-size: 12px; padding: 28px 0; text-align: center; }
 .time-list-life-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 8px; }
 .time-list-life-weekday { padding: 4px 0; text-align: center; color: var(--text-muted); font-size: 10px; }
-.time-list-life-section button.time-list-life-calendar-day { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 39px; padding: 4px 0; border: 1px solid transparent; border-radius: 7px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.time-list-life-section button.time-list-life-calendar-day { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; height: 39px; padding: 4px 0; border: 1px solid transparent; border-radius: 7px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .time-list-life-section button.time-list-life-calendar-day.has-record { color: var(--life-accent); font-weight: 600; }
 .time-list-life-section button.time-list-life-calendar-day.is-selected { border-color: var(--life-accent); }
-.time-list-life-calendar-day[aria-current="date"] > span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+.time-list-life-calendar-day[aria-current="date"] > .time-list-life-calendar-number { text-decoration: underline; text-underline-offset: 3px; }
 .time-list-life-calendar-day:disabled { opacity: .3; cursor: default; }
 .time-list-life-calendar-day:not(:disabled):hover { outline: 1px solid var(--life-border); }
+.time-list-life-calendar-badge { display: flex; justify-content: center; align-items: center; width: 100%; height: 14px; flex: 0 0 14px; }
+.time-list-life-calendar-emotion, .time-list-life-calendar-emotion .time-list-inline-icon { display: inline-flex; align-items: center; justify-content: center; }
+.time-list-life-calendar-emotion svg { width: 14px; height: 14px; }
+.time-list-life-calendar-number { line-height: 13px; }
+/* Emotion is the primary layer; the day number is a readable corner badge. */
+.time-list-life-section button.time-list-life-calendar-day.has-emotion { position: relative; }
+.time-list-life-calendar-day.has-emotion > .time-list-life-calendar-badge { position: absolute; inset: 0; width: auto; height: auto; z-index: 1; padding: 0 5px 5px 0; }
+.time-list-life-calendar-day.has-emotion .time-list-life-calendar-emotion svg { width: 23px; height: 23px; }
+.time-list-life-calendar-day.has-emotion > .time-list-life-calendar-number { position: absolute; right: 2px; bottom: 2px; z-index: 2; font-size: 10px; line-height: 11px; font-weight: 400; }
+.time-list-life-calendar-day.has-emotion[aria-current="date"] > .time-list-life-calendar-number { font-weight: 700; text-underline-offset: 1px; }
+@container (max-width: 340px) {
+  .time-list-life-calendar-day.has-emotion .time-list-life-calendar-emotion svg { width: 20px; height: 20px; }
+  .time-list-life-calendar-day.has-emotion > .time-list-life-calendar-number { font-size: 9px; }
+}
 .time-list-life-calendar-dot { width: 4px; height: 4px; border: 2px solid transparent; border-radius: 50%; }
 .has-record .time-list-life-calendar-dot { border-color: currentColor; }
 .time-list-life-bar-chart { display: flex; flex-direction: column; gap: 12px; }
@@ -658,6 +672,10 @@
 .time-list-life-progress { background: transparent; color: var(--life-accent); border-radius: 20px; padding: 3px 9px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .time-list-life-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .time-list-life-states > .time-list-life-choice-row { padding: 12px; background: transparent; border-radius: 12px; }
+.time-list-life-states > .time-list-life-choice-row[aria-label="精力"],
+.time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] { grid-column: 1 / -1; }
+.time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] .time-list-life-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.time-list-life-states > .time-list-life-choice-row[aria-label="情绪"] .time-list-life-chip { width: 100%; }
 .time-list-life-choice-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .time-list-life-choice-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .time-list-life-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
