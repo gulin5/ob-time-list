@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
   habitFile: "",
   dailyCheckins: [],
   lifeCheckinFile: "",
+  exerciseConfigFile: "",
 };
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
@@ -120,6 +121,20 @@ class TimeListSettingTab extends PluginSettingTab {
             this.plugin.settings.lifeCheckinFile = normalizeFileInput(value);
             await this.plugin.savePluginData();
             await this.plugin.loadLifeCheckinOptions();
+            this.plugin.render();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("运动配置文件")
+      .setDesc("指定笔记库中的 Markdown 文件，在文件里维护常用运动、其他运动及各项目子选项。修改文件后自动刷新。")
+      .addText((text) => {
+        text.setPlaceholder("例如 Templates/运动配置.md")
+          .setValue(this.plugin.settings.exerciseConfigFile || "")
+          .onChange(async (value) => {
+            this.plugin.settings.exerciseConfigFile = normalizeFileInput(value);
+            await this.plugin.savePluginData();
+            await this.plugin.loadExerciseConfig();
             this.plugin.render();
           });
       });
@@ -392,6 +407,8 @@ class DailyTimeListPlugin extends Plugin {
 
   async reloadFileState() {
     await this.loadLifeCheckinOptions();
+    await this.loadExerciseConfig();
+    const exerciseSnapshots = new Map();
     const tasks = [];
     const lifeRecords = {};
     const dismissedHabitTasks = {};
@@ -407,6 +424,12 @@ class DailyTimeListPlugin extends Plugin {
         if (dateFiles.has(date)) throw new Error(`${date} 对应多个日记文件：${dateFiles.get(date)}、${file.path}。请保留一个对应日期的文件。`);
         dateFiles.set(date, file.path);
         const content = await this.app.vault.read(file);
+        if (this.exerciseUI) {
+          try { exerciseSnapshots.set(date, { records: exerciseModel.readRecords(content) }); }
+          catch (error) { exerciseSnapshots.set(date, { records: [], error: error.message }); }
+          try { exerciseSnapshots.get(date).activity = exerciseActivity.read(content); }
+          catch (error) { exerciseSnapshots.get(date).activityError = error.message; }
+        }
         const records = parseDailyNoteTasks(content, date);
         tasks.push(...records);
         cache.set(date, dedupeTasks([...(cache.get(date) || []), ...records]));
@@ -425,11 +448,13 @@ class DailyTimeListPlugin extends Plugin {
       this.calendarNoteCache = cache;
       this.calendarLoadedDates = new Set(cache.keys());
       this.fileReadError = "";
+      exercisePanel.syncFromFiles(this, exerciseSnapshots);
     } catch (error) {
       this.state = clone(DEFAULT_STATE);
       this.calendarNoteCache = new Map();
       this.calendarLoadedDates = new Set();
       this.fileReadError = error.message;
+      exercisePanel.syncFromFiles(this, new Map(), error.message);
       throw error;
     }
   }
@@ -502,7 +527,7 @@ class DailyTimeListPlugin extends Plugin {
     this.stopTicker();
     this.timerHandle = window.setInterval(() => {
       if (this.state.activePomodoro) {
-        if (this.currentTab === "life" || this.currentTab === "diary") {
+        if (this.currentTab === "life" || this.currentTab === "diary" || this.currentTab === "records") {
           const clock = this.view?.contentEl.querySelector(".time-list-timer-clock");
           if (clock) clock.setText(formatClock(getActiveElapsedMs(this.state.activePomodoro)));
           return;
@@ -524,7 +549,9 @@ class DailyTimeListPlugin extends Plugin {
     const isFolder = file.extension === undefined;
     const checkinPath = normalizeFileInput(this.settings.lifeCheckinFile);
     const isCheckinFile = checkinPath && [file.path, oldPath].includes(checkinPath);
-    if (!isFolder && !isCheckinFile && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
+    const configPath = normalizeFileInput(this.settings.exerciseConfigFile);
+    const isConfigFile = configPath && [file.path, oldPath].includes(configPath);
+    if (!isFolder && !isCheckinFile && !isConfigFile && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
     for (const [key, draft] of this.diaryDrafts || []) {
       if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
     }
@@ -581,10 +608,10 @@ class DailyTimeListPlugin extends Plugin {
       this.currentTab = "calendar";
       this.render();
     }, this.currentTab === "calendar" ? "is-active" : "");
-    addIconButton(tabs, "chart-no-axes-combined", "分析", () => {
-      this.currentTab = "analysis";
+    addIconButton(tabs, "notebook-pen", "记录", () => {
+      this.currentTab = "records";
       this.render();
-    }, this.currentTab === "analysis" ? "is-active" : "");
+    }, this.currentTab === "records" ? "is-active" : "");
     addIconButton(tabs, "heart-pulse", "生活", () => {
       this.currentTab = "life";
       this.render();
@@ -600,6 +627,11 @@ class DailyTimeListPlugin extends Plugin {
       this.renderSummary(wrapper);
     } else if (this.currentTab === "calendar") {
       this.renderCalendar(wrapper);
+    } else if (this.currentTab === "records") {
+      recordsPanel.renderRecordsPanel(wrapper, this.recordsTab, (tab) => {
+        this.recordsTab = tab;
+        this.render();
+      }, this, addIconButton);
     } else if (this.currentTab === "analysis") {
       this.renderAnalysis(wrapper);
     } else if (this.currentTab === "life") {
@@ -1164,6 +1196,23 @@ class DailyTimeListPlugin extends Plugin {
   getLifeCheckinOptions() {
     const path = normalizeFileInput(this.settings.lifeCheckinFile);
     return path ? (this.lifeCheckinSourcePath === path ? this.fileDailyCheckins || [] : []) : normalizeDailyCheckins(this.settings.dailyCheckins);
+  }
+
+  async loadExerciseConfig() {
+    const path = normalizeFileInput(this.settings.exerciseConfigFile);
+    if (!path) { this.exerciseConfig = null; this.exerciseConfigError = ""; return; }
+    try {
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (!file || file.extension !== "md") throw new Error(`找不到运动配置文件：${path}`);
+      const config = exerciseConfig.parse(await this.app.vault.read(file));
+      if (path !== normalizeFileInput(this.settings.exerciseConfigFile)) return;
+      this.exerciseConfig = config;
+      this.exerciseConfigError = "";
+    } catch (error) {
+      if (path !== normalizeFileInput(this.settings.exerciseConfigFile)) return;
+      this.exerciseConfig = null;
+      this.exerciseConfigError = error.message;
+    }
   }
 
   async loadLifeCheckinOptions() {
@@ -2232,7 +2281,7 @@ function getTaskMetadataEditorRanges(markdown) {
     }
     offset += line.length + 1;
   });
-  return ranges;
+  return [...ranges, ...exerciseModel.metadataRanges(String(markdown)), ...exerciseActivity.metadataRanges(String(markdown))].sort((a, b) => a.from - b.from);
 }
 
 function createTaskMetadataEditorExtension() {
@@ -2242,7 +2291,7 @@ function createTaskMetadataEditorExtension() {
   const isLivePreview = (state) => Boolean(state.field(editorLivePreviewField, false));
   const build = (state) => isLivePreview(state)
     ? Decoration.set(getTaskMetadataEditorRanges(state.doc.toString())
-      .map(({ from, to }) => Decoration.replace({ inclusive: false }).range(from, to)))
+      .map(({ from, to, block }) => Decoration.replace({ inclusive: false, block: Boolean(block) }).range(from, to)))
     : Decoration.none;
   return StateField.define({
     create: build,
@@ -4115,3 +4164,1086 @@ function appendInlineIcon(parent, iconName) {
 
 module.exports = DailyTimeListPlugin;
 module.exports.default = DailyTimeListPlugin;
+
+// BEGIN GENERATED RECORDS PANEL
+const exerciseConfig = (() => {
+"use strict";
+
+// 在设置中指定的 Markdown 文件示例：
+// ## 常用运动
+// - 普拉提
+// ## 其他运动
+// - 瑜伽
+// ## 普拉提
+// - 内容：体态调整、拉伸
+// - 字段：组数 | 计数 | 组 | 按内容
+function parse(markdown) {
+  const config = { common: [], custom: [], presets: Object.create(null) };
+  const explicitContent = new Set();
+  let section = "";
+  for (const raw of String(markdown).split(/\r?\n/)) {
+    const line = raw.trim();
+    const heading = /^##\s+(.+)$/.exec(line);
+    if (heading) {
+      section = heading[1].trim();
+      if (!["常用运动", "其他运动"].includes(section)) config.presets[section] ||= { tags: [], fields: [] };
+      continue;
+    }
+    const item = /^-\s+(.+)$/.exec(line);
+    if (!item || !section) continue;
+    const value = item[1].trim();
+    if (section === "常用运动" || section === "其他运动") {
+      const target = section === "常用运动" ? config.common : config.custom;
+      if (value && !target.includes(value)) target.push(value);
+      continue;
+    }
+    const field = /^(部位|内容|动作|步数|距离|字段)\s*[：:]\s*(.*)$/.exec(value);
+    if (!field) continue;
+    const preset = config.presets[section] ||= { tags: [], fields: [] };
+    if (field[1] === "字段") {
+      preset.fields ||= [];
+      if (!field[2].trim()) continue;
+      const [name, type, unit = "", scope = "本次"] = field[2].split("|").map((part) => part.trim());
+      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容`);
+      if (preset.fields.some((item) => item.name === name && item.scope === scope)) throw new Error(`${section}的字段重复：${name}`);
+      preset.fields.push({ name, type, unit, scope });
+      continue;
+    }
+    const list = field[2].split(/[、，,]/).map((part) => part.trim()).filter(Boolean);
+    if (field[1] === "部位") preset.parts = list;
+    if (field[1] === "内容") { preset.tags = list; explicitContent.add(section); }
+    if (field[1] === "动作") preset.movements = list;
+    if (field[1] === "步数") preset.steps = ["是", "true", "yes"].includes(field[2].toLowerCase());
+    if (field[1] === "距离") preset.distance = ["是", "true", "yes"].includes(field[2].toLowerCase());
+  }
+  if (!config.common.length && !config.custom.length) throw new Error("运动配置文件需包含「## 常用运动」或「## 其他运动」及项目列表");
+  config.custom = config.custom.filter((name) => !config.common.includes(name));
+  for (const name of [...config.common, ...config.custom]) {
+    config.presets[name] ||= { tags: [], fields: [] };
+    const preset = config.presets[name];
+    // Older configuration files may use 部位 instead of 内容. Keep the explicit list.
+    if (!explicitContent.has(name) && preset.parts?.length) preset.tags = [...preset.parts];
+  }
+  return config;
+}
+
+async function openAt(plugin, project, field = "") {
+  const file = plugin.app.vault.getAbstractFileByPath(plugin.settings.exerciseConfigFile);
+  if (!file) throw new Error("运动配置文件不存在，请在设置中检查路径");
+  if (project && plugin.app.vault.process) {
+    await plugin.app.vault.process(file, (markdown) => {
+      const rows = markdown.split(/\r?\n/);
+      const start = rows.findIndex((line) => line.trim() === `## ${project}`);
+      if (start < 0) return markdown.trimEnd() + `\n\n## ${project}\n- 内容：\n- 字段：\n`;
+      const next = rows.findIndex((line, index) => index > start && /^##\s+/.test(line));
+      const end = next < 0 ? rows.length : next;
+      if (!rows.slice(start + 1, end).some((line) => /^-\s*内容\s*[：:]/.test(line.trim()))) {
+        rows.splice(start + 1, 0, "- 内容：");
+        return rows.join(markdown.includes("\r\n") ? "\r\n" : "\n");
+      }
+      return markdown;
+    });
+  }
+  const content = await plugin.app.vault.read(file);
+  const lines = content.split(/\r?\n/);
+  const heading = project ? lines.findIndex((line) => line.trim() === `## ${project}`) : lines.findIndex((line) => line.trim() === "## 常用运动");
+  let target = Math.max(0, heading);
+  if (heading >= 0 && field) {
+    for (let index = heading + 1; index < lines.length && !/^##\s+/.test(lines[index]); index += 1) {
+      if (/^-\s*内容\s*[：:]/.test(lines[index].trim())) { target = index; break; }
+    }
+  }
+  const leaf = plugin.app.workspace.getLeaf("tab");
+  await leaf.openFile(file);
+  const editor = leaf.view?.editor;
+  if (editor?.setCursor) {
+    editor.setCursor({ line: target, ch: lines[target]?.length || 0 });
+    editor.scrollIntoView?.({ from: { line: target, ch: 0 }, to: { line: target, ch: 0 } }, true);
+  }
+}
+
+return { parse, openAt };
+
+})();
+
+const exerciseOptions = (() => {
+"use strict";
+
+// 运动项目配置：新增或调整项目直接编辑这个文件，重载插件后生效。
+// common 会显示在“常用运动”区域；custom 会收进右侧的“+”菜单。
+const COMMON_PROJECTS = ["普拉提", "泰拳", "健身", "步行"];
+const CUSTOM_PROJECTS = ["跑步", "骑行", "游泳", "瑜伽"];
+const PRESETS = {
+  健身: { parts: ["胸部", "背部", "肩部", "臀腿", "核心", "手臂"], tags: ["热身", "力量训练", "有氧", "拉伸"] },
+  步行: { tags: ["室外散步", "跑步机", "通勤", "爬坡"], steps: true, distance: true },
+  跑步: { tags: ["室外跑", "跑步机", "慢跑", "间歇跑"], steps: true, distance: true },
+  骑行: { tags: ["户外骑行", "动感单车", "通勤"], distance: true },
+  普拉提: { tags: ["体态调整", "核心", "胸椎活动", "臀腿", "垫上", "器械"] },
+  泰拳: { tags: ["热身", "步法", "拳法", "腿法", "打靶", "沙袋", "实战", "体能", "拉伸"] },
+  瑜伽: { tags: ["基础体式", "流瑜伽", "阴瑜伽", "呼吸", "平衡", "拉伸", "放松"] },
+  游泳: { tags: ["自由泳", "蛙泳", "仰泳", "蝶泳", "技术练习"], distance: true },
+};
+const MOVEMENTS = {
+  胸部: ["卧推", "俯卧撑", "飞鸟"],
+  背部: ["划船", "高位下拉", "引体向上"],
+  肩部: ["推举", "侧平举", "面拉"],
+  臀腿: ["深蹲", "硬拉", "臀推", "腿举"],
+  核心: ["平板支撑", "卷腹", "死虫"],
+  手臂: ["弯举", "臂屈伸", "绳索下压"],
+};
+function preset(project) {
+  const aliases = { 力量: "健身", 力量训练: "健身", 走路: "步行", 散步: "步行", 徒步: "步行", 爬坡: "步行" };
+  const key = Object.hasOwn(aliases, project) ? aliases[project] : project;
+  return Object.hasOwn(PRESETS, key) ? PRESETS[key] : { tags: ["热身", "技术练习", "体能", "拉伸", "放松"] };
+}
+function configuredProjects() {
+  return [...new Set([...COMMON_PROJECTS, ...CUSTOM_PROJECTS, ...Object.keys(PRESETS)])].filter((project) => Object.hasOwn(PRESETS, project));
+}
+function numeric(value, label, integer = false, minimum = 0) {
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return undefined;
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number) || number < minimum || (integer && !Number.isSafeInteger(number))) throw new Error(`${label}需为${integer ? "整数" : "数字"}，且不小于 ${minimum}`);
+  return number;
+}
+function extras(draft) {
+  const result = {};
+  if (draft.measurements?.length) {
+    const values = draft.measurements.map((item) => {
+      if (!item || typeof item.name !== "string" || !item.name.trim() || /[\r\n]/.test(item.name) || typeof item.unit !== "string" || /[\r\n]/.test(item.unit)) throw new Error("自定义指标格式不正确");
+      return { name: item.name, unit: item.unit, value: numeric(item.value, item.name, item.integer === true) };
+    }).filter((item) => item.value !== undefined);
+    if (new Set(values.map((item) => item.name)).size !== values.length) throw new Error("自定义指标重复");
+    if (values.length) result.measurements = values.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  if (draft.tags?.length) result.tags = [...new Set(draft.tags)];
+  if (draft.segments?.length) result.segments = draft.segments.map((part) => {
+    const next = { name: part.name };
+    for (const [key, label, integer, min] of [["sets", "组数", true, 1], ["weight", "重量", false, 0], ["reps", "次数", true, 1]]) {
+      const value = numeric(part[key], label, integer, min);
+      if (value !== undefined) next[key] = value;
+    }
+    if (part.movement?.trim()) next.movement = part.movement.trim();
+    return next;
+  });
+  const metrics = {};
+  for (const [key, label, integer] of [["steps", "步数", true], ["distance", "距离", false], ["calories", "热量", false]]) {
+    const value = numeric(draft.metrics?.[key], label, integer);
+    if (value !== undefined) metrics[key] = value;
+  }
+  if (Object.keys(metrics).length) result.metrics = metrics;
+  return result;
+}
+function validate(record) {
+  if (record.measurements !== undefined && !Array.isArray(record.measurements)) throw new Error("自定义指标格式不正确");
+  if (record.tags !== undefined && (!Array.isArray(record.tags) || record.tags.some((tag) => typeof tag !== "string" || !tag.trim() || /[\r\n/]/.test(tag)))) throw new Error("训练选项格式不正确");
+  if (record.segments !== undefined && (!Array.isArray(record.segments) || record.segments.some((part) => !part || typeof part.name !== "string" || !part.name.trim() || /[\r\n]/.test(part.name) || (part.movement !== undefined && (typeof part.movement !== "string" || /[\r\n]/.test(part.movement)))))) throw new Error("训练部位格式不正确");
+  if (record.metrics !== undefined && (!record.metrics || typeof record.metrics !== "object" || Array.isArray(record.metrics))) throw new Error("活动数据格式不正确");
+  extras(record);
+}
+function template(record) {
+  const result = { minutes: record.minutes };
+  if (record.tags?.length) result.tags = [...record.tags];
+  if (record.segments?.length) result.segments = record.segments.map((part) => ({ name: part.name, ...(part.sets !== undefined ? { sets: part.sets } : {}) }));
+  return result;
+}
+return { COMMON_PROJECTS, CUSTOM_PROJECTS, PRESETS, preset, configuredProjects, numeric, extras, validate, template, MOVEMENTS };
+
+})();
+
+const exerciseActivity = (() => {
+"use strict";
+const options = exerciseOptions;
+const START = "<!-- daily-life-log:activity:start -->";
+const END = "<!-- daily-life-log:activity:end -->";
+function locate(markdown) {
+  let offset = 0, fence = null;
+  const starts = [], ends = [];
+  for (const line of markdown.split(/(?<=\n)/)) {
+    const text = line.trim();
+    const match = /^(`{3,}|~{3,})/.exec(text);
+    if (match) {
+      if (!fence) fence = match[1];
+      else if (match[1][0] === fence[0] && match[1].length >= fence.length) fence = null;
+    } else if (!fence) {
+      if (text === START) starts.push(offset);
+      if (text === END) ends.push(offset + line.trimEnd().length);
+    }
+    offset += line.length;
+  }
+  if (!starts.length && !ends.length) return null;
+  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error("全天活动区块重复或不完整，请先核对日记");
+  return { start: starts[0], end: ends[0] };
+}
+function normalize(draft) {
+  const result = {};
+  for (const key of ["steps", "calories"]) {
+    const value = options.numeric(draft?.[key], key === "steps" ? "全天步数" : "全天活动热量", key === "steps");
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
+}
+function read(markdown) {
+  const range = locate(markdown);
+  if (!range) return {};
+  const result = {};
+  for (const line of markdown.slice(range.start, range.end).split(/\r?\n/)) {
+    if ([START, END, "> [!time-list-exercise] 当天活动数据", ">", ""].includes(line.trim())) continue;
+    const match = /^> - 全天(步数|活动热量)：(.*?)\s*(步|kcal)\s*$/.exec(line);
+    if (!match || (match[1] === "步数" ? match[3] !== "步" : match[3] !== "kcal")) throw new Error("全天活动正文格式无法识别，请核对日记");
+    const key = match[1] === "步数" ? "steps" : "calories";
+    if (Object.hasOwn(result, key)) throw new Error("全天活动指标重复，请核对日记");
+    result[key] = match[2];
+  }
+  return normalize(result);
+}
+function write(markdown, draft, base) {
+  const current = read(markdown);
+  if (JSON.stringify(current) !== JSON.stringify(normalize(base))) throw new Error("全天活动数据已被外部修改，请刷新核对；草稿已保留");
+  const next = normalize(draft);
+  const range = locate(markdown);
+  const lines = [START, "> [!time-list-exercise] 当天活动数据", ">"];
+  if (next.steps !== undefined) lines.push(`> - 全天步数：${next.steps} 步`);
+  if (next.calories !== undefined) lines.push(`> - 全天活动热量：${next.calories} kcal`);
+  lines.push(END);
+  const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const block = Object.keys(next).length ? lines.join(newline) : "";
+  if (range) return markdown.slice(0, range.start) + block + markdown.slice(range.end);
+  return block ? markdown + (markdown.endsWith("\n") ? newline : newline + newline) + block + newline : markdown;
+}
+function sync(day, value = {}, error = "") {
+  if (day.activitySaving) return;
+  day.activity = value;
+  day.activityError = error;
+  if (!day.activityDirty) { day.activityDraft = { ...value }; day.activityBase = { ...value }; }
+}
+function render(parent, plugin, day, date) {
+  const folder = plugin.settings.dailyFolder;
+  const details = parent.createEl("details", { cls: "time-list-exercise-details" });
+  details.open = Boolean(day.activityDirty || day.activitySaving || day.activityError);
+  details.createEl("summary", { text: "全天步数 / 活动热量（手表数据，选填）" });
+  details.createEl("p", { text: "独立记录当天累计值，与单次运动分开保存，不相加。" });
+  const form = details.createEl("form");
+  for (const [key, label] of [["steps", "全天步数（步）"], ["calories", "全天活动热量（kcal）"]]) {
+    const field = form.createEl("label", { cls: "time-list-exercise-field" });
+    field.createSpan({ text: label });
+    const input = field.createEl("input", { attr: { type: "number", min: "0", step: key === "steps" ? "1" : "any", placeholder: "选填", "aria-label": label } });
+    input.value = day.activityDraft?.[key] ?? "";
+    input.disabled = Boolean(day.activitySaving);
+    input.addEventListener("input", () => { (day.activityDraft ||= {})[key] = input.value; day.activityDirty = true; });
+  }
+  const submit = form.createEl("button", { text: day.activitySaving ? "正在保存…" : "保存全天数据", attr: { type: "submit" } });
+  submit.disabled = Boolean(day.activitySaving || day.activityError);
+  const reset = form.createEl("button", { text: "还原为日记数据", attr: { type: "button" } });
+  reset.disabled = Boolean(day.activitySaving);
+  reset.addEventListener("click", () => {
+    day.activityDraft = { ...(day.activity || {}) }; day.activityBase = { ...(day.activity || {}) };
+    day.activityDirty = false; day.activityMessage = ""; plugin.render();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (day.activitySaving) return;
+    try {
+      if (folder !== plugin.settings.dailyFolder) throw new Error("日记文件夹设置已改变，请重新打开面板");
+      const next = normalize(day.activityDraft);
+      const base = day.activityBase || {};
+      day.activitySaving = true; day.activityMessage = "";
+      plugin.render();
+      await plugin.mutateDailyNote(date, (markdown) => write(markdown, next, base), true);
+      day.activity = next; day.activityBase = { ...next }; day.activityDraft = { ...next }; day.activityDirty = false;
+      day.activityMessage = "全天活动数据已保存";
+    } catch (error) { day.activityMessage = error.message; }
+    finally { day.activitySaving = false; plugin.render(); }
+  });
+  if (day.activityError || day.activityMessage) details.createEl("p", { text: day.activityError || day.activityMessage, attr: { role: "status" } });
+}
+function metadataRanges(markdown) {
+  try {
+    read(markdown);
+    const range = locate(markdown);
+    if (!range) return [];
+    return [{ from: range.start, to: range.start + START.length }, { from: range.end - END.length, to: range.end }];
+  } catch { return []; }
+}
+return { read, write, normalize, sync, render, metadataRanges };
+
+})();
+
+const exerciseModel = (() => {
+"use strict";
+const options = exerciseOptions;
+
+const START = "<!-- daily-life-log:exercise:start -->";
+const END = "<!-- daily-life-log:exercise:end -->";
+const PROJECTS = options.configuredProjects();
+function projectColor(project) {
+  const colors = ["#5b8def", "#e17baf", "#9b80d6", "#43a68d", "#d4943a", "#548cb5"];
+  let hash = 0;
+  for (const char of project) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return colors[hash % colors.length];
+}
+function validateRecord(record) {
+  if (!record || typeof record.id !== "string" || !record.id || typeof record.project !== "string" || !record.project.trim()) throw new Error("运动项目不能为空");
+  if (!Number.isFinite(record.minutes) || record.minutes <= 0) throw new Error("训练时长必须大于 0 分钟");
+  for (const key of ["content", "details"]) if (typeof record[key] !== "string") throw new Error("训练内容格式不正确");
+  options.validate(record);
+  return record;
+}
+function locate(markdown) {
+  // Ignore marker examples inside fenced code blocks.
+  let fence = null;
+  let offset = 0;
+  const starts = [], ends = [];
+  for (const line of markdown.split(/(?<=\n)/)) {
+    const trimmed = line.trim();
+    const match = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (match) {
+      if (!fence) fence = match[1];
+      else if (match[1][0] === fence[0] && match[1].length >= fence.length) fence = null;
+    } else if (!fence) {
+      if (trimmed === START) starts.push(offset);
+      if (trimmed === END) ends.push(offset + line.trimEnd().length);
+    }
+    offset += line.length;
+  }
+  if (!starts.length && !ends.length) return null;
+  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error("运动记录区块重复或不完整，请先核对日记");
+  return { start: starts[0], end: ends[0] };
+}
+function decodeMetadata(block) {
+  const hidden = /<!-- daily-life-log:exercise:data (.*?) -->/g;
+  const metadata = [...block.matchAll(hidden)];
+  if (metadata.length > 1) throw new Error("运动记录数据重复，请先核对日记");
+  const match = metadata[0] || /```json\r?\n([\s\S]*?)\r?\n```/.exec(block);
+  if (!match) throw new Error("运动记录数据损坏，请先核对日记");
+  let data;
+  try { data = JSON.parse(match[1]); } catch { throw new Error("运动记录数据无法读取，请先核对日记"); }
+  if (!data || data.version !== (metadata.length ? 2 : 1) || !Array.isArray(data.records)) throw new Error("运动记录版本或格式不支持");
+  data.records.forEach(validateRecord);
+  if (new Set(data.records.map((r) => r.id)).size !== data.records.length) throw new Error("运动记录 ID 重复");
+  return { data, match, hasVisible: metadata.length > 0 };
+}
+function readRecords(markdown) {
+  const range = locate(markdown);
+  if (!range) return [];
+  const block = markdown.slice(range.start, range.end);
+  const { data, match, hasVisible } = decodeMetadata(block);
+  if (hasVisible) {
+    const visible = block.slice(START.length, match.index).replace(/\r\n/g, "\n").trim();
+    return parseVisible(visible, data.records);
+  }
+  return data.records;
+}
+function unescapeText(text) {
+  return text.replace(/\\([\\`*_{}\[\]()#+.!|~-])/g, "$1")
+    .replace(/&#8203;/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+function parseVisible(visible, previous) {
+  const records = [];
+  let current = null;
+  let field = null;
+  for (const rawLine of visible.split("\n")) {
+    const line = rawLine.replace(/^> ?/, "");
+    if (/^\[!time-list-exercise\] 运动记录\s*$/.test(line)) continue;
+    if (!line.trim() || /^###\s+运动记录\s*$/.test(line)) continue;
+    // Obsidian inserts an empty list item when Enter is pressed on a list row.
+    if (/^\s*[-+*]\s*$/.test(line)) { field = null; continue; }
+    const header = /^- \*\*(.*?)\*\*\s*·\s*(\d+(?:\.\d+)?)\s*分钟(?:\s|&nbsp;|&#x20;)*$/.exec(line);
+    if (header) {
+      current = { id: "", project: unescapeText(header[1]), minutes: Number(header[2]), content: "", details: "" };
+      records.push(current); field = null; continue;
+    }
+    if (current) {
+      const measurement = /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
+      if (measurement) {
+        const value = options.numeric(measurement[2], "指标");
+        (current.measurements ||= []).push({ name: unescapeText(measurement[1]), unit: unescapeText(measurement[3] || ""), value });
+        field = null; continue;
+      }
+      const tagLine = /^  - 训练选项：(.*)$/.exec(line);
+      if (tagLine) { current.tags = tagLine[1].split(" / ").map(unescapeText); field = null; continue; }
+      const partLine = /^  - 训练部位：(.*)$/.exec(line);
+      if (partLine) { (current.segments ||= []).push({ name: unescapeText(partLine[1]) }); field = null; continue; }
+      const partValue = /^    - (组数|动作|重量|次数)：(.*)$/.exec(line);
+      if (partValue && current.segments?.length) {
+        const part = current.segments[current.segments.length - 1];
+        const key = { 组数: "sets", 动作: "movement", 重量: "weight", 次数: "reps" }[partValue[1]];
+        if (key === "movement") part[key] = unescapeText(partValue[2]);
+        else {
+          const text = partValue[2].replace(/\s*(组|kg|次)$/, "").trim();
+          const value = options.numeric(text, partValue[1], key !== "weight", key === "weight" ? 0 : 1);
+          if (value !== undefined) part[key] = value;
+        }
+        continue;
+      }
+      const metricLine = /^  - 本次(步数|距离|活动热量)：(.*)$/.exec(line);
+      if (metricLine) {
+        const key = { 步数: "steps", 距离: "distance", 活动热量: "calories" }[metricLine[1]];
+        const text = metricLine[2].replace(/\s*(步|km|kcal)$/, "").trim();
+        const value = options.numeric(text, metricLine[1], key === "steps");
+        if (value !== undefined) (current.metrics ||= {})[key] = value;
+        field = null; continue;
+      }
+    }
+    const detail = /^  - (文字备注|训练内容|训练细节)：(.*)$/.exec(line);
+    if (detail && current) {
+      field = detail[1] === "训练细节" ? "details" : "content";
+      current[field] = unescapeText(detail[2]); continue;
+    }
+    if (line.startsWith("    ") && current && field) {
+      current[field] += "\n" + unescapeText(line.slice(4)); continue;
+    }
+    throw new Error("运动正文格式暂无法识别，请检查项目和分钟数；未覆盖日记内容");
+  }
+  // Visible deletion wins over stale metadata. Match unchanged rows first so
+  // deleting one of several sessions does not transfer its ID to another row.
+  const used = new Set();
+  const same = (a, b) => ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
+  const assign = (record, index) => { if (index >= 0) { record.id = previous[index].id; used.add(index); } };
+  for (const record of records) assign(record, previous.findIndex((old, i) => !used.has(i) && same(record, old)));
+  for (const record of records.filter((row) => !row.id)) assign(record, previous.findIndex((old, i) => !used.has(i) && old.project === record.project && old.minutes === record.minutes));
+  for (const record of records.filter((row) => !row.id)) assign(record, previous.findIndex((old, i) => !used.has(i) && old.project === record.project));
+  records.forEach((record, index) => {
+    if (!record.id && records.length === previous.length && !used.has(index)) assign(record, index);
+    if (!record.id) {
+      const signature = JSON.stringify([record.project, record.minutes, record.content, record.details, index]);
+      let hash = 0;
+      for (const char of signature) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+      record.id = `exercise-note-${hash.toString(36)}-${index}`;
+    }
+    validateRecord(record);
+  });
+  return records;
+}
+function escapeText(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}\[\]()#+.!|~-])/g, "\\$1");
+}
+function renderVisible(records) {
+  const lines = ["### 运动记录", ""];
+  for (const record of records) {
+    lines.push(`- **${escapeText(record.project).replace(/\r?\n/g, " ")}** · ${record.minutes} 分钟`);
+    for (const [key, label] of [["content", "文字备注"], ["details", "训练细节"]]) {
+      if (!record[key]) continue;
+      const content = record[key].split(/\r?\n/).map(escapeText);
+      lines.push(`  - ${label}：${content[0]}`);
+      for (const line of content.slice(1)) lines.push(`    ${line || "&#8203;"}`);
+    }
+    if (record.tags?.length) lines.push(`  - 训练选项：${record.tags.map(escapeText).join(" / ")}`);
+    for (const item of record.measurements || []) lines.push(`  - 指标 ${escapeText(item.name)}：${item.value}${item.unit ? ` ${escapeText(item.unit)}` : ""}`);
+    for (const part of record.segments || []) {
+      lines.push(`  - 训练部位：${escapeText(part.name)}`);
+      if (part.sets !== undefined) lines.push(`    - 组数：${part.sets} 组`);
+      if (part.movement) lines.push(`    - 动作：${escapeText(part.movement)}`);
+      if (part.weight !== undefined) lines.push(`    - 重量：${part.weight} kg`);
+      if (part.reps !== undefined) lines.push(`    - 次数：${part.reps} 次`);
+    }
+    for (const [key, label, unit] of [["steps", "步数", "步"], ["distance", "距离", "km"], ["calories", "活动热量", "kcal"]]) {
+      if (record.metrics?.[key] !== undefined) lines.push(`  - 本次${label}：${record.metrics[key]} ${unit}`);
+    }
+  }
+  return lines.join("\n");
+}
+function writeRecords(markdown, records) {
+  readRecords(markdown); // Refuse to overwrite damaged or duplicate blocks.
+  records.forEach(validateRecord);
+  const range = locate(markdown);
+  const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const json = JSON.stringify({ version: 2, records }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/-/g, "\\u002d");
+  const callout = ["> [!time-list-exercise] 运动记录", ...renderVisible(records).split("\n").slice(2).map((line) => `> ${line}`)].join("\n");
+  const block = records.length ? [START, callout, "", `<!-- daily-life-log:exercise:data ${json} -->`, END].join("\n").replace(/\n/g, newline) : "";
+  if (range) return markdown.slice(0, range.start) + block + markdown.slice(range.end);
+  const separator = !markdown || /\r?\n\r?\n$/.test(markdown) ? "" : markdown.endsWith("\n") ? newline : newline + newline;
+  return block ? markdown + separator + block + newline : markdown;
+}
+function changeRecord(markdown, record, base, remove = false) {
+  const records = readRecords(markdown);
+  const index = records.findIndex((r) => r.id === record.id);
+  const fingerprint = (value) => JSON.stringify([value.id, value.project, value.minutes, value.content, value.details, options.extras(value)]);
+  if (base && (index < 0 || fingerprint(records[index]) !== fingerprint(base))) throw new Error("这条训练已被外部修改或删除，请刷新记录后核对；草稿已保留");
+  if (!base && index >= 0) throw new Error("这条训练已存在，请刷新后核对");
+  if (remove) records.splice(index, 1);
+  else if (index >= 0) records[index] = validateRecord(record);
+  else records.push(validateRecord(record));
+  return writeRecords(markdown, records);
+}
+function metadataRanges(markdown) {
+  try {
+    const range = locate(markdown);
+    if (!range) return [];
+    const block = markdown.slice(range.start, range.end);
+    // Validate the hidden data independently. Incomplete visible edits must not
+    // expose valid comments or alter the editor's layout.
+    const { hasVisible } = decodeMetadata(block);
+    const lines = [];
+    let offset = range.start;
+    for (const line of block.split("\n")) {
+      lines.push({ text: line, from: offset, to: offset + line.length });
+      offset += line.length + 1;
+    }
+    const first = lines[0];
+    const last = lines[lines.length - 1];
+    const ranges = [{ from: first.from, to: first.to, block: true }];
+    if (!hasVisible) return [...ranges, { from: last.from, to: last.to, block: true }];
+    const dataIndex = lines.findIndex((line) => /^<!-- daily-life-log:exercise:data .* -->\r?$/.test(line.text));
+    if (dataIndex < 0) return [];
+    let footerStart = dataIndex;
+    while (footerStart > 1 && !lines[footerStart - 1].text.trim()) footerStart -= 1;
+    const footerOnly = lines.slice(dataIndex + 1, -1).every((line) => !line.text.trim());
+    if (footerOnly) ranges.push({ from: lines[footerStart].from, to: last.to, block: true });
+    else {
+      ranges.push({ from: lines[footerStart].from, to: lines[dataIndex].to, block: true });
+      ranges.push({ from: last.from, to: last.to, block: true });
+    }
+    return ranges;
+  } catch { return []; }
+}
+return { PROJECTS, projectColor, validateRecord, readRecords, writeRecords, changeRecord, metadataRanges };
+
+})();
+
+const exerciseGeneratedFields = (() => {
+"use strict";
+
+function fieldName(spec, tag = "") {
+  return tag ? `${tag} · ${spec.name}` : spec.name;
+}
+
+function configuredFields(preset, tags) {
+  return (preset.fields || []).flatMap((spec) => {
+    const selections = spec.scope === "按内容" ? tags : [""];
+    return selections.map((tag) => ({ ...spec, tag, name: fieldName(spec, tag) }));
+  });
+}
+
+function reconcileDraft(day, config) {
+  if (day.base || !day.draft.project) return;
+  const draft = day.draft;
+  const preset = config.presets?.[draft.project] || { tags: [], fields: [] };
+  // Saved shortcuts from the previous form must not supply hidden data to a new session.
+  draft.tags = (draft.tags || []).filter((tag) => (preset.tags || []).includes(tag));
+  delete draft.segments;
+  delete draft.metrics;
+  const allowed = new Map(configuredFields(preset, draft.tags).map((spec) => [spec.name, spec]));
+  draft.measurements = (draft.measurements || []).filter((item) => {
+    const spec = allowed.get(item.name);
+    return spec && item.unit === spec.unit;
+  }).map((item) => ({ ...item, integer: allowed.get(item.name).type === "计数" }));
+}
+
+function render(parent, day, preset, rerender, editContent) {
+  const draft = day.draft;
+  const host = parent.createDiv({ cls: "time-list-exercise-extra" });
+  const heading = host.createDiv({ cls: "time-list-exercise-content-heading" });
+  heading.createEl("strong", { text: "训练内容" });
+  const button = (container, text, handler, active, title) => {
+    const element = container.createEl("button", { text, attr: { type: "button", ...(active === undefined ? {} : { "aria-pressed": String(active) }), ...(title ? { "aria-label": title, title } : {}) } });
+    element.disabled = Boolean(day.saving);
+    element.addEventListener("click", handler);
+    return element;
+  };
+  if (editContent) button(heading, "+", editContent).setAttribute("aria-label", "编辑训练内容配置");
+  const chips = host.createDiv({ cls: "time-list-exercise-chips" });
+  const availableTags = [...new Set(preset.tags || [])];
+  for (const tag of availableTags) {
+    const active = Boolean(draft.tags?.includes(tag));
+    button(chips, tag, () => {
+      draft.tags = active ? draft.tags.filter((item) => item !== tag) : [...(draft.tags || []), tag];
+      if (active) {
+        const removedFields = new Set(preset.fields.filter((spec) => spec.scope === "按内容").map((spec) => fieldName(spec, tag)));
+        draft.measurements = (draft.measurements || []).filter((item) => !removedFields.has(item.name));
+      }
+      rerender();
+    }, active);
+  }
+  const renderMeasurement = (card, spec, tag = "") => {
+    const name = fieldName(spec, tag);
+    const isCounter = spec.type === "计数";
+    const row = card.createDiv({ cls: "time-list-exercise-measurement" });
+    row.createSpan({ cls: "time-list-exercise-measurement-label", text: spec.name });
+    const controls = row.createDiv({ cls: `time-list-exercise-measurement-controls${isCounter ? " is-counter" : ""}` });
+    const current = () => draft.measurements?.find((item) => item.name === name);
+    const update = (value) => {
+      draft.measurements = (draft.measurements || []).filter((item) => item.name !== name);
+      if (String(value).trim()) draft.measurements.push({ name, unit: spec.unit, value: String(value), integer: isCounter });
+    };
+    let input;
+    const adjust = (delta) => {
+      const existing = current()?.value;
+      if (delta < 0 && (existing === undefined || existing === "")) return;
+      const value = Math.max(0, Math.floor(Number(existing) || 0) + delta);
+      update(value);
+      input.value = String(value);
+    };
+    if (isCounter) button(controls, "−", () => adjust(-1), undefined, `减少${name}`);
+    input = controls.createEl("input", { attr: {
+      type: "number", min: "0", step: isCounter ? "1" : "any", inputmode: isCounter ? "numeric" : "decimal",
+      placeholder: "—", "aria-label": name,
+    } });
+    input.value = current()?.value ?? "";
+    input.disabled = Boolean(day.saving);
+    input.addEventListener("input", () => update(input.value));
+    input.addEventListener("focus", () => input.select?.());
+    if (isCounter) button(controls, "+", () => adjust(1), undefined, `增加${name}`);
+    if (spec.unit) row.createSpan({ cls: "time-list-exercise-measurement-unit", text: spec.unit });
+  };
+  const scopedFields = preset.fields.filter((spec) => spec.scope === "按内容");
+  if (scopedFields.length) {
+    for (const tag of availableTags.filter((item) => draft.tags?.includes(item))) {
+      const card = host.createDiv({ cls: "time-list-exercise-measurement-card" });
+      card.createEl("strong", { cls: "time-list-exercise-measurement-heading", text: tag });
+      for (const spec of scopedFields) renderMeasurement(card, spec, tag);
+    }
+  }
+  const sessionFields = preset.fields.filter((spec) => spec.scope === "本次");
+  if (sessionFields.length) {
+    const card = host.createDiv({ cls: "time-list-exercise-measurement-card time-list-exercise-session-measurements" });
+    for (const spec of sessionFields) renderMeasurement(card, spec);
+  }
+}
+
+return { render, reconcileDraft };
+
+})();
+
+const exerciseFields = (() => {
+"use strict";
+const options = exerciseOptions;
+const generated = exerciseGeneratedFields;
+
+function selectProject(day, project, templates = {}) {
+  const old = day.draft;
+  day.projectDrafts = Object.assign(Object.create(null), day.projectDrafts || {});
+  if (old.project) day.projectDrafts[old.project] = JSON.parse(JSON.stringify(old));
+  const cached = Object.hasOwn(day.projectDrafts, project) ? day.projectDrafts[project] : null;
+  const saved = Object.hasOwn(templates, project) ? templates[project] : null;
+  day.draft = cached ? JSON.parse(JSON.stringify(cached)) : {
+    ...(old.project ? {} : old),
+    ...(saved ? JSON.parse(JSON.stringify(saved)) : {}),
+    project,
+    minutes: saved?.minutes ?? old.minutes ?? "",
+  };
+  day.message = "";
+  day.notesOpen = undefined;
+  day.customMinutesOpen = false;
+  day.openParts = Object.create(null);
+}
+function renderExerciseFields(parent, day, rerender, config, editContent) {
+  const draft = day.draft;
+  if (config) {
+    const filePreset = config.presets?.[draft.project];
+    const preset = { tags: filePreset?.tags || [], fields: filePreset?.fields || [] };
+    return generated.render(parent, day, preset, rerender, editContent);
+  }
+  const preset = options.preset(draft.project);
+  const host = parent.createDiv({ cls: "time-list-exercise-extra" });
+  const button = (parent, text, callback, pressed) => {
+    const element = parent.createEl("button", { text, attr: { type: "button", ...(pressed !== undefined ? { "aria-pressed": String(pressed) } : {}) } });
+    element.disabled = Boolean(day.saving);
+    element.addEventListener("click", callback);
+    return element;
+  };
+  const number = (parent, title, value, update, integer = false, minimum = 0) => {
+    const label = parent.createEl("label", { cls: "time-list-exercise-field" });
+    label.createSpan({ text: title });
+    const input = label.createEl("input", { attr: { type: "number", min: String(minimum), step: integer ? "1" : "any", placeholder: "选填", "aria-label": title } });
+    input.value = value ?? "";
+    input.disabled = Boolean(day.saving);
+    input.addEventListener("input", () => update(input.value));
+    return input;
+  };
+  if (preset.parts || draft.segments?.length) {
+    host.createEl("strong", { text: "训练部位 · 可多选" });
+    const chips = host.createDiv({ cls: "time-list-exercise-chips" });
+    for (const name of new Set([...(preset.parts || []), ...(draft.segments || []).map((part) => part.name)])) {
+      const active = draft.segments?.some((part) => part.name === name);
+      button(chips, name, () => {
+        draft.segments = active ? draft.segments.filter((part) => part.name !== name) : [...(draft.segments || []), { name }];
+        rerender();
+      }, active);
+    }
+    for (const part of draft.segments || []) {
+      const row = host.createDiv({ cls: "time-list-exercise-part" });
+      row.createEl("strong", { text: part.name });
+      const sets = row.createDiv({ cls: "time-list-exercise-actions" });
+      button(sets, "−", () => { part.sets = Number(part.sets) > 1 ? Number(part.sets) - 1 : ""; rerender(); });
+      number(sets, `${part.name}组数`, part.sets, (value) => { part.sets = value; }, true, 1);
+      button(sets, "+", () => { part.sets = Number(part.sets || 0) + 1; rerender(); });
+      for (const count of [3, 4, 5]) button(sets, `${count}组`, () => { part.sets = count; rerender(); });
+      const detail = row.createEl("details");
+      const openKey = `${draft.project}:${part.name}`;
+      detail.open = day.openParts?.[openKey] ?? Boolean(part.movement || part.weight !== undefined || part.reps !== undefined);
+      detail.createEl("summary", { text: "动作 / 重量 / 次数（选填）" });
+      detail.addEventListener("toggle", () => {
+        if (day.openParts?.[openKey] !== detail.open) { (day.openParts ||= {})[openKey] = detail.open; rerender(); }
+      });
+      if (!detail.open) continue;
+      const label = detail.createEl("label", { cls: "time-list-exercise-field" });
+      label.createSpan({ text: "动作" });
+      const movement = label.createEl("input", { attr: { type: "text", placeholder: "例如：划船", "aria-label": `${part.name}动作` } });
+      movement.value = part.movement || "";
+      movement.disabled = Boolean(day.saving);
+      movement.addEventListener("input", () => { part.movement = movement.value; });
+      if (preset.movements?.length || Object.hasOwn(options.MOVEMENTS, part.name)) {
+        const movements = detail.createDiv({ cls: "time-list-exercise-chips" });
+        for (const value of preset.movements || options.MOVEMENTS[part.name]) button(movements, value, () => { part.movement = value; movement.value = value; }, part.movement === value);
+      }
+      number(detail, `${part.name}重量（kg）`, part.weight, (value) => { part.weight = value; });
+      const reps = number(detail, `${part.name}次数（次/组）`, part.reps, (value) => { part.reps = value; }, true, 1);
+      const repChoices = detail.createDiv({ cls: "time-list-exercise-chips" });
+      for (const count of [8, 10, 12, 15]) button(repChoices, `${count}次`, () => { part.reps = count; reps.value = String(count); });
+    }
+  }
+  const heading = host.createDiv({ cls: "time-list-exercise-content-heading" });
+  heading.createEl("strong", { text: preset.steps ? "走路方式" : "训练内容" });
+  if (config && editContent) button(heading, "+", editContent).setAttribute("aria-label", "编辑训练内容配置");
+  const tags = host.createDiv({ cls: "time-list-exercise-chips" });
+  for (const tag of new Set([...preset.tags, ...(draft.tags || [])])) {
+    const active = draft.tags?.includes(tag);
+    button(tags, tag, () => { draft.tags = active ? draft.tags.filter((item) => item !== tag) : [...(draft.tags || []), tag]; rerender(); }, active);
+  }
+  const showMetrics = draft.tags?.length || draft.segments?.length || Object.keys(draft.metrics || {}).length || day.metricsOpen?.[draft.project];
+  if (!showMetrics) {
+    button(host, "添加步数、距离或热量（选填）", () => { (day.metricsOpen ||= {})[draft.project] = true; rerender(); });
+    return;
+  }
+  const metrics = host.createDiv({ cls: "time-list-exercise-metrics" });
+  const metric = (key, title, integer = false) => number(metrics, title, draft.metrics?.[key], (value) => { (draft.metrics ||= {})[key] = value; }, integer);
+  if (preset.steps || draft.metrics?.steps !== undefined) metric("steps", "本次步数（步，可选）", true);
+  if (preset.distance || draft.metrics?.distance !== undefined) metric("distance", "本次距离（km，可选）");
+  metric("calories", "本次活动热量（kcal，可选）");
+  host.createEl("small", { text: "步数和热量请按本次实际填写；留空不计入，不估算，也不沿用上次数据。" });
+}
+return { renderExerciseFields, selectProject };
+
+})();
+
+const exercisePanel = (() => {
+"use strict";
+const model = exerciseModel;
+const options = exerciseOptions;
+const fieldsUI = exerciseFields;
+const activity = exerciseActivity;
+const configFile = exerciseConfig;
+const generated = exerciseGeneratedFields;
+
+function combinedRemark(record) {
+  return [record.content, record.details].map((text) => String(text || "")).filter((text) => text.trim()).join("\n");
+}
+
+function localDate() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+function validDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(`${date}T12:00:00`);
+  return !Number.isNaN(parsed.getTime()) && `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}` === date && date <= localDate();
+}
+function stateFor(plugin) {
+  const folder = plugin.settings.dailyFolder;
+  if (!plugin.exerciseUI || plugin.exerciseUI.folder !== folder) plugin.exerciseUI = { folder, date: localDate(), days: new Map() };
+  const ui = plugin.exerciseUI;
+  if (!ui.days.has(ui.date)) ui.days.set(ui.date, { records: [], draft: {}, loaded: false });
+  return { ui, day: ui.days.get(ui.date) };
+}
+async function load(plugin, ui, day, date) {
+  if (day.loading || day.saving) return;
+  day.loading = true;
+  day.error = "";
+  try {
+    await plugin.queueFileOperation(async () => {
+      const files = plugin.listDailyFolderMarkdownFiles().filter((file) => file.basename === date);
+      if (files.length > 1) throw new Error("当天对应多个日记文件，请先核对");
+      const file = plugin.findDailyNoteFile(date);
+      const markdown = file ? await plugin.app.vault.read(file) : "";
+      day.records = model.readRecords(markdown);
+      try { activity.sync(day, activity.read(markdown)); }
+      catch (error) { activity.sync(day, {}, error.message); }
+    });
+    day.loaded = true;
+  } catch (error) { day.records = []; day.error = error.message; day.loaded = false; }
+  finally { day.loading = false; plugin.render(); }
+}
+async function save(plugin, ui, day, date, remove = false, record = null) {
+  if (day.saving || !day.loaded || ui.folder !== plugin.settings.dailyFolder) return;
+  try {
+    if (!remove && plugin.settings.exerciseConfigFile) {
+      if (!plugin.exerciseConfig) throw new Error("请先修正运动配置文件");
+      if (!day.base && !plugin.exerciseConfig.common.includes(day.draft.project)) throw new Error("请从配置文件里的常用运动选择项目");
+      generated.reconcileDraft(day, plugin.exerciseConfig);
+    }
+    const draft = day.draft;
+    const next = record || {
+      id: day.base?.id || `exercise-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      project: String(draft.project || "").trim(), minutes: Number(draft.minutes),
+      content: combinedRemark(draft).trim(), details: "",
+      ...options.extras(draft),
+    };
+    model.validateRecord(next);
+    day.saving = true;
+    day.error = "";
+    plugin.render();
+    let savedRecords;
+    await plugin.mutateDailyNote(date, (markdown) => {
+      const nextMarkdown = model.changeRecord(markdown, next, record || day.base, remove);
+      savedRecords = model.readRecords(nextMarkdown);
+      return nextMarkdown;
+    }, !remove);
+    day.records = savedRecords;
+    let templateWarning = "";
+    if (!remove && day.rememberTemplate !== false && typeof plugin.savePluginData === "function") {
+      const previous = plugin.settings.exerciseTemplates;
+      plugin.settings.exerciseTemplates = { ...(previous || {}), [next.project]: options.template(next) };
+      try { await plugin.savePluginData(); }
+      catch { plugin.settings.exerciseTemplates = previous; templateWarning = "；但快捷模板未保存，可稍后重试"; }
+    }
+    if (!remove || day.base?.id === next.id) { day.draft = {}; day.base = null; }
+    day.projectDrafts = Object.create(null);
+    day.confirmDelete = null;
+    day.message = remove ? "已删除训练记录" : `训练已保存到当天日记${templateWarning}`;
+  } catch (error) { day.error = error.message; }
+  finally { day.saving = false; plugin.render(); }
+}
+function renderExercisePanel(parent, plugin, iconButton) {
+  const { ui, day } = stateFor(plugin);
+  const date = ui.date;
+  const today = date === localDate();
+  const total = Math.round(day.records.reduce((sum, record) => sum + record.minutes, 0) * 100) / 100;
+  const configured = plugin.exerciseConfig;
+  const fileMode = Boolean(plugin.settings.exerciseConfigFile || configured);
+  if (configured) generated.reconcileDraft(day, configured);
+  if (plugin.exerciseConfigError) parent.createEl("p", { cls: "time-list-exercise-feedback", text: plugin.exerciseConfigError });
+  const dateRow = parent.createDiv({ cls: "time-list-exercise-date-row" });
+  const dateTools = dateRow.createDiv({ cls: "time-list-life-date-nav" });
+  const selectDate = (value) => { if (validDate(value)) { ui.date = value; plugin.render(); } };
+  const shifted = (value, amount) => {
+    const parsed = new Date(`${value}T12:00:00`); parsed.setDate(parsed.getDate() + amount);
+    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
+  };
+  const arrow = (icon, title, callback) => iconButton ? iconButton(dateTools, icon, title, callback) : (() => {
+    const button = dateTools.createEl("button", { text: icon === "chevron-left" ? "‹" : "›", cls: "time-list-icon-button", attr: { type: "button", "aria-label": title } });
+    button.addEventListener("click", callback); return button;
+  })();
+  arrow("chevron-left", "前一天训练", () => selectDate(shifted(date, -1)));
+  const picker = dateTools.createEl("input", { attr: { type: "date", value: date, max: localDate(), "aria-label": "训练日期" } });
+  picker.value = date;
+  picker.addEventListener("change", () => { if (validDate(picker.value)) selectDate(picker.value); else picker.value = date; });
+  arrow("chevron-right", "后一天训练", () => selectDate(shifted(date, 1))).disabled = today;
+  dateTools.createEl("button", { text: "昨天", attr: { type: "button" } }).addEventListener("click", () => selectDate(shifted(localDate(), -1)));
+  dateTools.createEl("button", { text: "今天", attr: { type: "button" } }).addEventListener("click", () => selectDate(localDate()));
+  if (!day.loaded) {
+    parent.createEl("p", { text: day.error || "正在读取运动记录…" });
+    if (!day.loading && !day.error) void load(plugin, ui, day, date);
+  }
+  if (day.loaded && (!fileMode || configured)) {
+  const form = parent.createEl("form", { cls: `time-list-exercise-form${configured ? " time-list-exercise-form--configured" : ""}` });
+  const fields = [
+    ["project", "运动项目", "text", "也可以输入自己的运动项目"],
+    ["minutes", "训练时长", "number", "输入分钟数"],
+    ["content", "文字备注", "textarea", ""],
+  ];
+  let notesHost;
+  for (const [key, title, type, placeholder] of fields) {
+    if (key !== "project" && !day.draft.project?.trim()) continue;
+    let host = form;
+    if (key === "content") {
+      notesHost = form.createEl("details", { cls: "time-list-exercise-details" });
+      notesHost.open = day.notesOpen ?? Boolean(day.draft.content || day.draft.details);
+      notesHost.createEl("summary", { text: "文字备注" });
+      notesHost.addEventListener("toggle", () => {
+        if (day.notesOpen !== notesHost.open) { day.notesOpen = notesHost.open; plugin.render(); }
+      });
+    }
+    if (key === "content") { host = notesHost; if (!host?.open) continue; }
+    const group = host.createDiv({ cls: `time-list-exercise-group time-list-exercise-group--${key}` });
+    let inputHost = group;
+    if (key === "project") {
+      group.createEl("strong", { text: "常用运动" });
+      if (configured) {
+        const editConfig = group.createEl("button", { text: "+", cls: "time-list-exercise-config-button", attr: { type: "button", "aria-label": "编辑运动配置文件", title: "编辑运动配置文件" } });
+        editConfig.addEventListener("click", async () => {
+          try { await configFile.openAt(plugin); }
+          catch (error) { day.error = error.message; plugin.render(); }
+        });
+      } else {
+        inputHost = group.createEl("details", { cls: "time-list-exercise-custom-project" });
+        inputHost.open = Boolean(day.customProjectOpen || (day.draft.project && !model.PROJECTS.includes(day.draft.project)));
+        inputHost.createEl("summary", { text: "+", attr: { "aria-label": "自定义及其他运动项目", title: "自定义及其他运动项目" } });
+        inputHost.addEventListener("toggle", () => { day.customProjectOpen = inputHost.open; });
+      }
+    }
+    const label = configured && key === "project" ? null : inputHost.createEl("label", { cls: "time-list-exercise-field" });
+    if (key !== "minutes" && key !== "content") label?.createSpan({ text: title });
+    const input = label?.createEl(key === "minutes" ? "select" : type === "textarea" ? "textarea" : "input", { attr: { type, placeholder, "aria-label": title } });
+    if (key === "minutes") {
+      const current = String(day.draft.minutes || "");
+      const values = ["", "15", "30", "45", "60", "90", "120"];
+      if (current && !values.includes(current)) values.push(current);
+      for (const value of values) input.createEl("option", { text: value ? `${value} 分钟` : "选择时长", attr: { value } });
+      input.createEl("option", { text: "自定义时长…", attr: { value: "custom" } });
+      input.addEventListener("change", () => {
+        if (input.value === "custom") { day.customMinutesOpen = true; plugin.render(); }
+        else { day.draft.minutes = input.value; day.customMinutesOpen = false; day.message = ""; plugin.render(); }
+      });
+      if (day.customMinutesOpen) {
+        const custom = label.createEl("input", { attr: { type: "number", min: "0.01", step: "any", placeholder: "输入分钟数", "aria-label": "自定义训练分钟数" } });
+        custom.value = current;
+        custom.required = true;
+        custom.disabled = Boolean(day.saving);
+        custom.addEventListener("input", () => { day.draft.minutes = custom.value; });
+      }
+    }
+    if (input) input.value = key === "content" ? combinedRemark(day.draft) : day.draft[key] || "";
+    if (key === "minutes" && day.customMinutesOpen) input.value = "custom";
+    if (input) input.disabled = Boolean(day.saving);
+    if (input && (key === "project" || key === "minutes")) input.required = true;
+    if (key === "minutes") { input.min = "0.01"; input.step = "any"; }
+    const choices = [];
+    const syncChoices = () => choices.forEach(({ button, value }) => {
+      button.setAttribute("aria-pressed", String(String(day.draft[key]) === String(value)));
+    });
+    if (key === "project") {
+      const chips = group.createDiv({ cls: `time-list-exercise-chips time-list-exercise-chips--${key}` });
+      const common = configured?.common || options.COMMON_PROJECTS;
+      const values = [...new Set(common)];
+      const customValues = [...new Set([...(configured ? [] : options.CUSTOM_PROJECTS), ...Object.keys(plugin.settings.exerciseTemplates || {}), ...day.records.map((r) => r.project)])]
+        .filter((value) => !common.includes(value));
+      const otherButtons = configured ? null : inputHost.createDiv({ cls: "time-list-exercise-chips" });
+      for (const value of [...new Set([...values, ...(configured ? [] : customValues)])]) {
+        const button = (common.includes(value) ? chips : otherButtons).createEl("button", {
+          text: key === "project" ? value : `${value} 分钟`,
+          attr: { type: "button", "aria-pressed": String(String(day.draft[key]) === String(value)) },
+        });
+        button.disabled = Boolean(day.saving);
+        choices.push({ button, value });
+        button.addEventListener("click", () => {
+          if (key === "project") {
+            fieldsUI.selectProject(day, String(value), plugin.settings.exerciseTemplates);
+            plugin.render(); return;
+          }
+          day.draft[key] = String(value); if (input) input.value = String(value); day.message = ""; syncChoices();
+        });
+      }
+    }
+    if (input && key !== "minutes") input.addEventListener("input", () => {
+      day.draft[key] = input.value;
+      if (key === "content") day.draft.details = "";
+      day.message = ""; syncChoices();
+    });
+    if (key === "project" && input) {
+      const initialProject = day.draft.project || "";
+      input.addEventListener("change", () => {
+        const project = input.value.trim();
+        day.draft.project = initialProject;
+        fieldsUI.selectProject(day, project, plugin.settings.exerciseTemplates);
+        plugin.render();
+      });
+    }
+    if (key === "minutes" && day.draft.project) fieldsUI.renderExerciseFields(form, day, () => plugin.render(), configured, () => configFile.openAt(plugin, day.draft.project, "内容").catch((error) => { day.error = error.message; plugin.render(); }));
+  }
+  if (day.draft.project?.trim()) {
+  const actions = form.createDiv({ cls: "time-list-exercise-actions time-list-exercise-submit" });
+  const submit = actions.createEl("button", { text: day.saving ? "正在保存…" : day.base ? "保存修改" : "保存训练", cls: "time-list-exercise-save", attr: { type: "submit" } });
+  submit.disabled = Boolean(day.saving || day.loading);
+  if (day.base) {
+    const cancel = actions.createEl("button", { text: "取消编辑", attr: { type: "button" } });
+    cancel.disabled = Boolean(day.saving);
+    cancel.addEventListener("click", () => { day.draft = {}; day.base = null; plugin.render(); });
+  }
+  }
+  form.addEventListener("submit", (event) => { event.preventDefault(); void save(plugin, ui, day, date); });
+  }
+  if (fileMode && !configured) {
+    const editConfig = parent.createEl("button", { text: "编辑运动配置文件", attr: { type: "button" } });
+    editConfig.addEventListener("click", async () => {
+      try { await configFile.openAt(plugin); }
+      catch (error) { day.error = error.message; plugin.render(); }
+    });
+  }
+  if (day.loaded && (day.error || day.message)) parent.createEl("p", { cls: "time-list-exercise-feedback", text: day.error || day.message, attr: { role: "status" } });
+  if (!day.loaded) return;
+  const history = parent.createDiv({ cls: "time-list-exercise-history-heading" });
+  history.createEl("strong", { text: today ? "今日训练" : "当日训练" });
+  history.createSpan({ text: `${day.records.length} 次 · ${total} 分钟` });
+  if (!day.records.length) parent.createDiv({ cls: "time-list-exercise-empty", text: "还没有训练记录，完成后记下今天的第一练。" });
+  for (const record of day.records) {
+    const row = parent.createDiv({ cls: "time-list-exercise-record" });
+    const rowHead = row.createDiv({ cls: "time-list-exercise-record-heading" });
+    rowHead.createEl("strong", { text: record.project, attr: { style: `color:${model.projectColor(record.project)}` } });
+    rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.minutes} 分钟` });
+    const remark = combinedRemark(record);
+    if (remark) row.createEl("p", { text: remark });
+    if (record.tags?.length) row.createEl("p", { text: record.tags.join(" · ") });
+    for (const item of record.measurements || []) row.createEl("p", { text: `${item.name}：${item.value}${item.unit ? ` ${item.unit}` : ""}` });
+    for (const part of record.segments || []) row.createEl("p", { text: [part.name, part.sets !== undefined ? `${part.sets} 组` : "", part.movement, part.weight !== undefined ? `${part.weight} kg` : "", part.reps !== undefined ? `${part.reps} 次/组` : ""].filter(Boolean).join(" · ") });
+    if (record.metrics) row.createEl("p", { text: [["steps", "步"], ["distance", "km"], ["calories", "kcal"]].filter(([key]) => record.metrics[key] !== undefined).map(([key, unit]) => `${record.metrics[key]} ${unit}`).join(" · ") });
+    const buttons = row.createDiv({ cls: "time-list-exercise-actions" });
+    const edit = buttons.createEl("button", { text: "编辑", attr: { type: "button" } });
+    edit.disabled = Boolean(day.saving);
+    edit.addEventListener("click", () => { day.base = JSON.parse(JSON.stringify(record)); day.draft = JSON.parse(JSON.stringify(record)); day.projectDrafts = {}; day.message = ""; day.error = ""; plugin.render(); });
+    const remove = buttons.createEl("button", { text: day.confirmDelete === record.id ? "确认删除" : "删除", attr: { type: "button" } });
+    remove.disabled = Boolean(day.saving);
+    remove.addEventListener("click", () => {
+      if (day.confirmDelete === record.id) void save(plugin, ui, day, date, true, record);
+      else { day.confirmDelete = record.id; plugin.render(); }
+    });
+  }
+}
+function syncFromFiles(plugin, snapshots, failure = "") {
+  const ui = plugin.exerciseUI;
+  if (!ui || ui.folder !== plugin.settings.dailyFolder) return;
+  for (const [date, day] of ui.days) {
+    if (day.saving) continue;
+    const snapshot = snapshots.get(date);
+    day.records = snapshot?.records || [];
+    day.error = failure || snapshot?.error || "";
+    day.loaded = !day.error;
+    day.message = "";
+    activity.sync(day, snapshot?.activity, failure || snapshot?.activityError || "");
+  }
+}
+return { renderExercisePanel, syncFromFiles };
+
+})();
+
+const recordsPanel = (() => {
+"use strict";
+const exercise = exercisePanel;
+
+const SECTIONS = [
+  { key: "exercise", label: "运动", description: "记录运动项目、训练时长和训练内容，组数与重量可选。" },
+  { key: "meals", label: "饮食", description: "按早餐、午餐、晚餐记录饮食，照片可选。" },
+  { key: "expenses", label: "消费", description: "记录金额、类别与备注，支持固定周期支出。" },
+];
+
+// Business-specific forms are maintained in their own modules.
+function renderRecordsPanel(parent, selectedTab, onSelect, plugin, iconButton) {
+  const selected = SECTIONS.find((section) => section.key === selectedTab) || SECTIONS[0];
+  const panel = parent.createDiv({ cls: "time-list-records" });
+  panel.createEl("h3", { text: "记录" });
+  const tabs = panel.createDiv({ cls: "time-list-records-tabs", attr: { role: "tablist", "aria-label": "记录类型" } });
+  SECTIONS.forEach((section) => {
+    const active = selected.key === section.key;
+    const button = tabs.createEl("button", {
+      text: section.label,
+      cls: active ? "is-active" : "",
+      attr: { type: "button", role: "tab", "aria-selected": String(active) },
+    });
+    button.addEventListener("click", () => onSelect(section.key));
+  });
+  const content = panel.createDiv({
+    cls: "time-list-records-content",
+    attr: { role: "tabpanel", "aria-label": `${selected.label}记录` },
+  });
+  if (selected.key === "exercise" && plugin) {
+    exercise.renderExercisePanel(content, plugin, iconButton);
+    return;
+  }
+  content.createEl("h4", { text: `${selected.label}记录` });
+  content.createEl("p", { text: selected.description });
+  content.createEl("p", { cls: "time-list-records-status", text: "记录功能待接入，当前仅开放面板切换。" });
+}
+
+return { renderRecordsPanel };
+
+})();
+// END GENERATED RECORDS PANEL

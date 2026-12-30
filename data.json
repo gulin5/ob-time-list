@@ -4,6 +4,21 @@
     "dailyFolder": "daily note",
     "habitFile": "daily note/daily habits.md",
     "dailyCheckins": [],
-    "lifeCheckinFile": "daily note/daily action.md"
+    "lifeCheckinFile": "daily note/daily action.md",
+    "exerciseConfigFile": "daily note/daily exercise.md",
+    "exerciseTemplates": {
+      "普拉提": {
+        "minutes": 60,
+        "tags": [
+          "臀腿"
+        ]
+      },
+      "健身": {
+        "minutes": 30,
+        "tags": [
+          "胸部"
+        ]
+      }
+    }
   }
 }

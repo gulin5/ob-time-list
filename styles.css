@@ -1,3 +1,267 @@
+.time-list-records {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.time-list-records h3,
+.time-list-records h4 {
+  margin: 0;
+}
+
+.time-list-records-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.time-list-records-tabs button {
+  flex: 1;
+  height: auto;
+  padding: 8px 2px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.time-list-records-tabs button.is-active {
+  background: transparent;
+  border-bottom-color: var(--life-accent);
+  color: var(--life-accent);
+  font-weight: 650;
+}
+
+.time-list-records-content {
+  padding: 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 14px;
+}
+
+.time-list-records-status {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.time-list-exercise-form,
+.time-list-exercise-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.time-list-exercise-form { margin-top: 20px; gap: 20px; }
+.time-list-exercise-field input,
+.time-list-exercise-field textarea { width: 100%; }
+.time-list-exercise-field textarea { min-height: 88px; resize: vertical; }
+.time-list-exercise-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.time-list-exercise-record { border: 1px solid var(--background-modifier-border); border-radius: 14px; padding: 16px; margin-top: 10px; background: var(--background-primary); }
+.time-list-exercise-record p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.time-list-exercise-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 14px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary)), var(--background-primary));
+}
+.time-list-exercise-eyebrow { font-size: 10px; letter-spacing: 0.15em; font-weight: 700; color: var(--text-muted); }
+.time-list-records .time-list-exercise-hero h4 { margin-top: 6px; font-size: 20px; line-height: 1.4; }
+.time-list-exercise-hero p { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
+.time-list-exercise-metric { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; text-align: right; }
+.time-list-exercise-metric strong { font-size: 30px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.time-list-exercise-metric span { font-size: 11px; color: var(--text-muted); }
+.time-list-exercise-field > span { font-weight: 600; font-size: 13px; }
+.time-list-exercise-field input,
+.time-list-exercise-field textarea { border-radius: 10px; padding: 10px 12px; background: var(--background-primary); }
+.time-list-exercise-field input { height: 42px; }
+.time-list-exercise-field input:focus,
+.time-list-exercise-field textarea:focus { border-color: var(--interactive-accent); }
+.time-list-exercise-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.time-list-exercise-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.time-list-exercise-chips button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+.time-list-exercise-group--project .time-list-exercise-chips button { border-color: var(--background-modifier-border); }
+.time-list-exercise-chips button:hover { background: transparent; color: var(--text-normal); }
+.time-list-records .time-list-exercise-chips button[aria-pressed="true"] {
+  background: transparent;
+  border-color: var(--life-border);
+  color: var(--life-accent);
+  font-weight: 600;
+}
+.time-list-records-tabs button:focus-visible,
+.time-list-exercise-chips button:focus-visible { outline: 2px solid var(--life-accent); outline-offset: 3px; }
+.time-list-exercise-group--project .time-list-exercise-chips { order: 0; }
+.time-list-exercise-custom-project { order: 1; font-size: 12px; color: var(--text-muted); }
+.time-list-exercise-custom-project summary { cursor: pointer; }
+.time-list-exercise-custom-project .time-list-exercise-field { margin-top: 10px; }
+.time-list-exercise-field select { width: 100%; min-height: 40px; border-radius: 10px; }
+.time-list-exercise-group--minutes input { font-size: 22px; height: 52px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.time-list-exercise-details { border-top: 1px solid var(--background-modifier-border); padding-top: 14px; }
+.time-list-exercise-details summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+.time-list-exercise-details[open] summary { margin-bottom: 12px; }
+.time-list-exercise-submit { margin-top: 0; }
+.time-list-records .time-list-exercise-submit .time-list-exercise-save {
+  flex: 1;
+  min-height: 40px;
+  border: 1px solid var(--life-border);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--life-accent);
+  font-weight: 600;
+}
+.time-list-records .time-list-exercise-save:not(:disabled):hover {
+  border-color: var(--life-accent);
+  background: transparent;
+}
+.time-list-records .time-list-exercise-save:focus-visible { outline: 2px solid var(--life-accent); outline-offset: 3px; }
+.time-list-records .time-list-exercise-save:disabled { opacity: .5; }
+.time-list-exercise-tools { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; margin: 16px 0 22px; color: var(--text-muted); font-size: 12px; }
+.time-list-exercise-date-tools summary { cursor: pointer; }
+.time-list-exercise-date-tools input { display: block; margin-top: 10px; max-width: 100%; }
+.time-list-exercise-date-tools button { margin-top: 8px; }
+.time-list-exercise-tools .time-list-exercise-refresh { box-shadow: none; background: transparent; color: var(--text-muted); border: 0; padding: 0; font-size: 12px; }
+.time-list-exercise-history-heading,
+.time-list-exercise-record-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.time-list-exercise-history-heading > span { color: var(--text-muted); font-size: 12px; }
+.time-list-exercise-record-duration { font-weight: 600; font-variant-numeric: tabular-nums; }
+.time-list-exercise-record p { font-size: 13px; line-height: 1.6; margin: 10px 0; }
+.time-list-exercise-record .time-list-exercise-actions button { font-size: 12px; box-shadow: none; background: transparent; color: var(--text-muted); }
+.time-list-exercise-empty { padding: 20px 12px; border: 1px dashed var(--background-modifier-border); border-radius: 12px; margin-top: 12px; text-align: center; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.time-list-exercise-feedback { font-size: 12px; padding: 10px 12px; background: var(--background-secondary); border-radius: 8px; }
+.time-list-exercise-extra { display: flex; flex-direction: column; gap: 12px; }
+.time-list-exercise-content-heading { display: flex; align-items: center; justify-content: space-between; }
+.time-list-exercise-content-heading > strong { font-size: 13px; }
+.time-list-exercise-content-heading button { width: 28px; height: 28px; padding: 0; font-size: 20px; box-shadow: none; background: transparent; }
+.time-list-exercise-extra > strong { font-size: 13px; }
+.time-list-exercise-part { border: 1px solid var(--background-modifier-border); border-radius: 10px; padding: 12px; }
+.time-list-exercise-part .time-list-exercise-actions { align-items: end; }
+.time-list-exercise-part .time-list-exercise-actions input { width: 80px; }
+.time-list-exercise-part summary { margin-top: 12px; cursor: pointer; font-size: 12px; color: var(--text-muted); }
+.time-list-exercise-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.time-list-exercise-extra small { color: var(--text-muted); font-size: 11px; }
+.time-list-exercise-remember { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+
+.time-list-exercise-group--project { position: relative; }
+.time-list-exercise-config-button { position: absolute; right: 0; top: -5px; width: 28px; height: 28px; padding: 0; font-size: 20px; box-shadow: none; background: transparent; }
+.time-list-exercise-custom-project > summary { position: absolute; right: 0; top: -5px; width: 28px; height: 28px; display: grid; place-items: center; list-style: none; font-size: 20px; border-radius: 6px; }
+.time-list-exercise-custom-project > summary::-webkit-details-marker { display: none; }
+.time-list-exercise-custom-project > summary:hover { background: var(--background-modifier-hover); }
+.time-list-exercise-group--project > .time-list-exercise-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.time-list-exercise-group--minutes { padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-secondary); }
+.time-list-exercise-tools .time-list-exercise-date-tools input { margin: 0; }
+
+.time-list-exercise-date-row { display: flex; justify-content: center; align-items: center; margin-bottom: 12px; }
+.time-list-exercise-date-row > .time-list-life-date-nav { width: 100%; }
+.time-list-exercise-date-row .time-list-exercise-date-tools { display: flex; align-items: center; gap: 8px; }
+.time-list-exercise-date-row .time-list-exercise-date-tools input,
+.time-list-exercise-date-row .time-list-exercise-date-tools button { margin: 0; }
+
+.time-list-exercise-form--configured {
+  margin-top: 12px;
+  gap: 16px;
+}
+.time-list-exercise-form--configured .time-list-exercise-group--minutes {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.time-list-exercise-form--configured .time-list-exercise-extra { gap: 8px; }
+.time-list-exercise-measurement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  min-width: 0;
+}
+.time-list-exercise-measurement-heading {
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  margin-bottom: 2px;
+  color: var(--text-normal);
+}
+.time-list-exercise-measurement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+.time-list-exercise-measurement-label {
+  flex: 1 1 55px;
+  min-width: 0;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.time-list-exercise-measurement-controls {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  width: 132px;
+}
+.time-list-exercise-measurement-controls input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  border-radius: 7px;
+  padding: 4px 6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-ui-small);
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.time-list-exercise-measurement-controls input::-webkit-inner-spin-button,
+.time-list-exercise-measurement-controls input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.time-list-exercise-measurement-controls button {
+  flex: 0 0 32px;
+  width: 32px;
+  min-width: 32px;
+  height: 34px;
+  padding: 0;
+  box-shadow: none;
+  font-size: 16px;
+  border-radius: 7px;
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.time-list-exercise-measurement-unit {
+  flex: 0 1 36px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
 .time-list-view {
   padding: 12px;
 }
@@ -293,9 +557,13 @@
   line-height: 1.45;
 }
 
-.time-list-life-section {
+.time-list-life-section,
+.time-list-records {
   --life-accent: color-mix(in srgb, #528b70 85%, var(--text-normal));
   --life-border: color-mix(in srgb, #528b70 35%, var(--background-modifier-border));
+}
+
+.time-list-life-section {
   --life-series-0: #528b70;
   --life-series-1: #668bc1;
   --life-series-2: #b48d50;
@@ -578,6 +846,22 @@
 }
 
 .callout[data-callout="time-list-life"] .callout-content {
+  background: transparent;
+}
+
+.callout[data-callout="time-list-exercise"] {
+  --callout-color: 82, 139, 112;
+  --callout-icon: dumbbell;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 28%, var(--background-modifier-border));
+  background: transparent;
+  box-shadow: none;
+}
+
+.callout[data-callout="time-list-exercise"] .callout-title {
+  font-weight: 700;
+}
+
+.callout[data-callout="time-list-exercise"] .callout-content {
   background: transparent;
 }
 

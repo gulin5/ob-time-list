@@ -36,6 +36,52 @@ const doc = ["> [!time-list-life] 任务清单 · 2026-09-08", taskLine, ...h.re
   .map((line, i) => i ? `> ${line}` : line).join("\n");
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
+test("运动注释在实时预览隐藏，修改删除正文后仍隐藏，学习任务范围保持不变", () => {
+  const model = require("../features/records/exercise-model");
+  const exercise = model.writeRecords("", [{ id: "exercise-one", project: "瑜伽", minutes: 30, content: "练习", details: "" }]);
+  const full = doc + "\n" + exercise;
+  const field = h.createTaskMetadataEditorExtension();
+  let state = EditorState.create({ doc: full, extensions: [editorLivePreviewField, field] });
+  assert.equal(state.field(field).size, 3);
+  const from = full.indexOf("> - **瑜伽**");
+  const to = full.indexOf("<!-- daily-life-log:exercise:data");
+  state = state.update({ changes: { from, to, insert: "" } }).state;
+  assert.equal(state.field(field).size, 3);
+  assert.equal(model.readRecords(state.doc.toString()).length, 0);
+  state = state.update({ effects: setPreview.of(false) }).state;
+  assert.equal(state.field(field).size, 0);
+});
+
+test("运动区块回车生成空列表项和多行空白时，隐藏数据保持整行折叠", () => {
+  const model = require("../features/records/exercise-model");
+  const exercise = model.writeRecords("", [{ id: "exercise-one", project: "普拉提", minutes: 60, content: "", details: "", tags: ["臀腿"] }]);
+  const full = doc + "\n\n" + exercise + "\n后续正文";
+  const field = h.createTaskMetadataEditorExtension();
+  let state = EditorState.create({ doc: full, extensions: [editorLivePreviewField, field] });
+  const insertAt = full.indexOf(">   - 训练选项：臀腿") + ">   - 训练选项：臀腿".length;
+  state = state.update({ changes: { from: insertAt, insert: "\n>   - \n\n\n" } }).state;
+  const edited = state.doc.toString();
+  assert.equal(model.readRecords(edited)[0].tags[0], "臀腿");
+  assert.equal(state.field(field).size, 3);
+  const ranges = model.metadataRanges(edited);
+  assert.equal(ranges.length, 2);
+  assert.ok(ranges.every((range) => range.block));
+  const footer = edited.slice(ranges[1].from, ranges[1].to);
+  assert.match(footer, /^\n{2,}<!-- daily-life-log:exercise:data/);
+  assert.ok(footer.endsWith("<!-- daily-life-log:exercise:end -->"));
+  assert.equal(footer.includes("后续正文"), false);
+  // While typing an incomplete field, its visible text stays editable and the
+  // well formed metadata remains hidden. Saving must refuse to overwrite it.
+  const emptyRow = edited.indexOf(">   - \n");
+  state = state.update({ changes: { from: emptyRow + ">   - ".length, insert: "正在输入" } }).state;
+  assert.equal(state.field(field).size, 3);
+  assert.throws(() => model.readRecords(state.doc.toString()), /格式暂无法识别/);
+  assert.equal(model.metadataRanges(state.doc.toString()).length, 2);
+  state = state.update({ effects: setPreview.of(false) }).state;
+  assert.equal(state.field(field).size, 0);
+  assert.match(state.doc.toString(), /正在输入/);
+});
+
 test("现有任务的 JSON 在实时预览中隐藏，点击任务和编辑标题不损坏计时记录", () => {
   const field = h.createTaskMetadataEditorExtension();
   let state = EditorState.create({ doc, extensions: [editorLivePreviewField, field] });
