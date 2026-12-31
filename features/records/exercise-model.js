@@ -1,5 +1,6 @@
 "use strict";
 const options = require("./exercise-options");
+const { locateVisible, normalizeBoundaries, replaceBlock } = require("./visible-callout");
 
 const START = "<!-- daily-life-log:exercise:start -->";
 const END = "<!-- daily-life-log:exercise:end -->";
@@ -18,25 +19,7 @@ function validateRecord(record) {
   return record;
 }
 function locate(markdown) {
-  // Ignore marker examples inside fenced code blocks.
-  let fence = null;
-  let offset = 0;
-  const starts = [], ends = [];
-  for (const line of markdown.split(/(?<=\n)/)) {
-    const trimmed = line.trim();
-    const match = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (match) {
-      if (!fence) fence = match[1];
-      else if (match[1][0] === fence[0] && match[1].length >= fence.length) fence = null;
-    } else if (!fence) {
-      if (trimmed === START) starts.push(offset);
-      if (trimmed === END) ends.push(offset + line.trimEnd().length);
-    }
-    offset += line.length;
-  }
-  if (!starts.length && !ends.length) return null;
-  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error("运动记录区块重复或不完整，请先核对日记");
-  return { start: starts[0], end: ends[0] };
+  return locateVisible(markdown, "> [!time-list-exercise] 运动记录", START, END, /^<!-- daily-life-log:exercise:data .* -->$/, {legacy:true,standaloneFooter:true});
 }
 function decodeMetadata(block) {
   const hidden = /<!-- daily-life-log:exercise:data (.*?) -->/g;
@@ -52,12 +35,19 @@ function decodeMetadata(block) {
   return { data, match, hasVisible: metadata.length > 0 };
 }
 function readRecords(markdown) {
+  markdown = normalizeBoundaries(markdown, "exercise");
   const range = locate(markdown);
   if (!range) return [];
   const block = markdown.slice(range.start, range.end);
+  // A fully deleted visible card must never resurrect old hidden sessions.
+  if(range.orphanFooter){decodeMetadata(block);return [];}
+  if (range.visibleOnly) {
+    const visible = block.slice(range.missingStart ? 0 : START.length, range.missingEnd ? block.length : block.lastIndexOf(END));
+    return parseVisible(visible.replace(/\r\n/g, "\n").trim(), []);
+  }
   const { data, match, hasVisible } = decodeMetadata(block);
   if (hasVisible) {
-    const visible = block.slice(START.length, match.index).replace(/\r\n/g, "\n").trim();
+    const visible = block.slice(range.missingStart ? 0 : START.length, match.index).replace(/\r\n/g, "\n").trim();
     return parseVisible(visible, data.records);
   }
   return data.records;
@@ -66,10 +56,19 @@ function unescapeText(text) {
   return text.replace(/\\([\\`*_{}\[\]()#+.!|~-])/g, "$1")
     .replace(/&#8203;/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
+function recordSignature(value) {
+  // A compact stable fingerprint distinguishes equal-duration sessions.
+  // Full notes, options and measurements remain solely in visible Markdown.
+  const text=JSON.stringify([value.project,value.minutes,value.content,value.details,options.extras(value)]);
+  let hash=14695981039346656037n;
+  for(const char of text){hash=BigInt.asUintN(64,(hash^BigInt(char.codePointAt(0)))*1099511628211n);}
+  return hash.toString(36);
+}
 function parseVisible(visible, previous) {
   const records = [];
   let current = null;
   let field = null;
+  let tagGroup = "";
   for (const rawLine of visible.split("\n")) {
     const line = rawLine.replace(/^> ?/, "");
     if (/^\[!time-list-exercise\] 运动记录\s*$/.test(line)) continue;
@@ -79,9 +78,16 @@ function parseVisible(visible, previous) {
     const header = /^- \*\*(.*?)\*\*\s*·\s*(\d+(?:\.\d+)?)\s*分钟(?:\s|&nbsp;|&#x20;)*$/.exec(line);
     if (header) {
       current = { id: "", project: unescapeText(header[1]), minutes: Number(header[2]), content: "", details: "" };
-      records.push(current); field = null; continue;
+      records.push(current); field = null; tagGroup = ""; continue;
     }
     if (current) {
+      const nested = tagGroup && /^    - (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line);
+      if (nested) {
+        const name = tagGroup + " · " + unescapeText(nested[1]);
+        const value = options.numeric(nested[2], "指标");
+        (current.measurements ||= []).push({ name, unit: unescapeText(nested[3] || ""), value }); field = null; continue;
+      }
+      tagGroup = "";
       const measurement = /^  - 指标 (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line) || /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
       if (measurement) {
         const value = options.numeric(measurement[2], "指标");
@@ -89,7 +95,7 @@ function parseVisible(visible, previous) {
         field = null; continue;
       }
       const tagLine = /^  - 训练选项：(.*)$/.exec(line);
-      if (tagLine) { current.tags = tagLine[1].split(" / ").map(unescapeText); field = null; continue; }
+      if (tagLine) { const tags = tagLine[1].split(" / ").map(unescapeText); current.tags = [...new Set([...(current.tags || []), ...tags])]; tagGroup = tags.length === 1 ? tags[0] : ""; field = null; continue; }
       const partLine = /^  - 训练部位：(.*)$/.exec(line);
       if (partLine) { (current.segments ||= []).push({ name: unescapeText(partLine[1]) }); field = null; continue; }
       const partValue = /^    - (组数|动作|重量|次数)：(.*)$/.exec(line);
@@ -126,7 +132,7 @@ function parseVisible(visible, previous) {
   // Visible deletion wins over stale metadata. Match unchanged rows first so
   // deleting one of several sessions does not transfer its ID to another row.
   const used = new Set();
-  const same = (a, b) => ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
+  const same = (a, b) => typeof b.sig === "string" ? recordSignature(a) === b.sig : ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
   const assign = (record, index) => { if (index >= 0) { record.id = previous[index].id; used.add(index); } };
   for (const record of records) assign(record, previous.findIndex((old, i) => !used.has(i) && same(record, old)));
   for (const record of records.filter((row) => !row.id)) assign(record, previous.findIndex((old, i) => !used.has(i) && old.project === record.project && old.minutes === record.minutes));
@@ -146,6 +152,32 @@ function parseVisible(visible, previous) {
 function escapeText(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}\[\]()#+.!|~-])/g, "\\$1");
 }
+// Summaries group measurements by their selected training option rather than repeating it.
+function detailLines(record) {
+  const groups = new Map();
+  const get = (name) => { if (!groups.has(name)) groups.set(name, []); return groups.get(name); };
+  const equivalent = (a,b) => a===b || ["走路","步行"].includes(a) && ["走路","步行"].includes(b);
+  const add = (name, text) => { if (text && !get(name).includes(text)) get(name).push(text); };
+  for (const tag of record.tags || []) get(tag);
+  const measureText = (name,value,unit) => ["重量","组数"].includes(name) && unit ? value+" "+unit : name+" "+value+(unit?" "+unit:"");
+  for (const item of record.measurements || []) {
+    if (item.value === undefined) continue;
+    const split = item.name.indexOf(" · ");
+    const name = split >= 0 ? item.name.slice(0,split) : "";
+    const label = split >= 0 ? item.name.slice(split+3) : item.name;
+    add(name,measureText(label,item.value,item.unit));
+  }
+  for (const part of record.segments || []) {
+    get(part.name); add(part.name,part.movement);
+    if (part.weight !== undefined) add(part.name,part.weight+" kg");
+    if (part.sets !== undefined) add(part.name,part.sets+" 组");
+    if (part.reps !== undefined) add(part.name,part.reps+" 次/组");
+  }
+  for (const [key,label,unit] of [["steps","步数","步"],["distance","距离","km"],["calories","活动热量","kcal"]]) {
+    if (record.metrics?.[key] !== undefined) add("",measureText(label,record.metrics[key],unit));
+  }
+  return [...groups].map(([name,parts]) => [name && !equivalent(name,record.project) ? name : "",...parts].filter(Boolean).join(" · ")).filter(Boolean);
+}
 function renderVisible(records) {
   const lines = ["### 运动记录", ""];
   for (const record of records) {
@@ -156,8 +188,17 @@ function renderVisible(records) {
       lines.push(`  - ${label}：${content[0]}`);
       for (const line of content.slice(1)) lines.push(`    ${line || "&#8203;"}`);
     }
-    if (record.tags?.length) lines.push(`  - 训练选项：${record.tags.map(escapeText).join(" / ")}`);
-    for (const item of record.measurements || []) lines.push(`  - 指标 ${escapeText(item.name)}：${item.value}${item.unit ? ` ${escapeText(item.unit)}` : ""}`);
+    const grouped = new Set();
+    for (const tag of record.tags || []) {
+      const matches = (record.measurements || []).filter(item => !grouped.has(item.name) && item.name.startsWith(tag + " · "));
+      lines.push("  - 训练选项：" + escapeText(tag));
+      for (const item of matches) {
+        const label = item.name.slice(tag.length + 3);
+        lines.push("    - " + escapeText(label) + "：" + item.value + (item.unit ? " " + escapeText(item.unit) : ""));
+        grouped.add(item.name);
+      }
+    }
+    for (const item of record.measurements || []) if (!grouped.has(item.name)) lines.push(`  - 指标 ${escapeText(item.name)}：${item.value}${item.unit ? ` ${escapeText(item.unit)}` : ""}`);
     for (const part of record.segments || []) {
       lines.push(`  - 训练部位：${escapeText(part.name)}`);
       if (part.sets !== undefined) lines.push(`    - 组数：${part.sets} 组`);
@@ -172,16 +213,18 @@ function renderVisible(records) {
   return lines.join("\n");
 }
 function writeRecords(markdown, records) {
+  markdown = normalizeBoundaries(markdown, "exercise");
   readRecords(markdown); // Refuse to overwrite damaged or duplicate blocks.
   records.forEach(validateRecord);
   const range = locate(markdown);
   const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
-  const json = JSON.stringify({ version: 2, records }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/-/g, "\\u002d");
+  // Keep the v2 minimum fields readable on older clients, but omit duplicated
+  // notes, options, and measurements. The signature preserves precise ID matching.
+  const compact = records.map(record => ({ id:record.id, project:record.project, minutes:record.minutes, content:"", details:"", sig:recordSignature(record) }));
+  const json = JSON.stringify({ version: 2, records: compact }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/-/g, "\\u002d");
   const callout = ["> [!time-list-exercise] 运动记录", ...renderVisible(records).split("\n").slice(2).map((line) => `> ${line}`)].join("\n");
-  const block = records.length ? [START, callout, "", `<!-- daily-life-log:exercise:data ${json} -->`, END].join("\n").replace(/\n/g, newline) : "";
-  if (range) return markdown.slice(0, range.start) + block + markdown.slice(range.end);
-  const separator = !markdown || /\r?\n\r?\n$/.test(markdown) ? "" : markdown.endsWith("\n") ? newline : newline + newline;
-  return block ? markdown + separator + block + newline : markdown;
+  const block = records.length ? [callout, "", `<!-- daily-life-log:exercise:data ${json} -->`].join("\n").replace(/\n/g, newline) : "";
+  return replaceBlock(markdown,range,block);
 }
 function changeRecord(markdown, record, base, remove = false) {
   const records = readRecords(markdown);
@@ -201,6 +244,12 @@ function metadataRanges(markdown) {
     const block = markdown.slice(range.start, range.end);
     // Validate the hidden data independently. Incomplete visible edits must not
     // expose valid comments or alter the editor's layout.
+    if (range.visibleOnly) {
+      const ranges = [];
+      if (!range.missingStart) ranges.push({ from: range.start, to: range.start + START.length, block: true });
+      if (!range.missingEnd) ranges.push({ from: range.end - END.length, to: range.end, block: true });
+      return ranges;
+    }
     const { hasVisible } = decodeMetadata(block);
     const lines = [];
     let offset = range.start;
@@ -210,7 +259,7 @@ function metadataRanges(markdown) {
     }
     const first = lines[0];
     const last = lines[lines.length - 1];
-    const ranges = [{ from: first.from, to: first.to, block: true }];
+    const ranges = range.missingStart ? [] : [{ from: first.from, to: first.to, block: true }];
     if (!hasVisible) return [...ranges, { from: last.from, to: last.to, block: true }];
     const dataIndex = lines.findIndex((line) => /^<!-- daily-life-log:exercise:data .* -->\r?$/.test(line.text));
     if (dataIndex < 0) return [];
@@ -225,4 +274,4 @@ function metadataRanges(markdown) {
     return ranges;
   } catch { return []; }
 }
-module.exports = { PROJECTS, projectColor, validateRecord, readRecords, writeRecords, changeRecord, metadataRanges };
+module.exports = { PROJECTS, projectColor, detailLines, validateRecord, readRecords, writeRecords, changeRecord, metadataRanges };

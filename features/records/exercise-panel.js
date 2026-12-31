@@ -1,5 +1,6 @@
 "use strict";
 const model = require("./exercise-model");
+const dateBar = require("./record-date");
 const options = require("./exercise-options");
 const fieldsUI = require("./exercise-fields");
 const activity = require("./exercise-activity");
@@ -92,25 +93,8 @@ function renderExercisePanel(parent, plugin, iconButton) {
   const configured = plugin.exerciseConfig;
   const fileMode = Boolean(plugin.settings.exerciseConfigFile || configured);
   if (configured) generated.reconcileDraft(day, configured);
+  dateBar.render(parent, date, "训练", (value) => { if (!validDate(value)) return false; ui.date = value; plugin.render(); return true; }, iconButton);
   if (plugin.exerciseConfigError) parent.createEl("p", { cls: "time-list-exercise-feedback", text: plugin.exerciseConfigError });
-  const dateRow = parent.createDiv({ cls: "time-list-exercise-date-row" });
-  const dateTools = dateRow.createDiv({ cls: "time-list-life-date-nav" });
-  const selectDate = (value) => { if (validDate(value)) { ui.date = value; plugin.render(); } };
-  const shifted = (value, amount) => {
-    const parsed = new Date(`${value}T12:00:00`); parsed.setDate(parsed.getDate() + amount);
-    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
-  };
-  const arrow = (icon, title, callback) => iconButton ? iconButton(dateTools, icon, title, callback) : (() => {
-    const button = dateTools.createEl("button", { text: icon === "chevron-left" ? "‹" : "›", cls: "time-list-icon-button", attr: { type: "button", "aria-label": title } });
-    button.addEventListener("click", callback); return button;
-  })();
-  arrow("chevron-left", "前一天训练", () => selectDate(shifted(date, -1)));
-  const picker = dateTools.createEl("input", { attr: { type: "date", value: date, max: localDate(), "aria-label": "训练日期" } });
-  picker.value = date;
-  picker.addEventListener("change", () => { if (validDate(picker.value)) selectDate(picker.value); else picker.value = date; });
-  arrow("chevron-right", "后一天训练", () => selectDate(shifted(date, 1))).disabled = today;
-  dateTools.createEl("button", { text: "昨天", attr: { type: "button" } }).addEventListener("click", () => selectDate(shifted(localDate(), -1)));
-  dateTools.createEl("button", { text: "今天", attr: { type: "button" } }).addEventListener("click", () => selectDate(localDate()));
   if (!day.loaded) {
     parent.createEl("p", { text: day.error || "正在读取运动记录…" });
     if (!day.loading && !day.error) void load(plugin, ui, day, date);
@@ -253,10 +237,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
     rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.minutes} 分钟` });
     const remark = combinedRemark(record);
     if (remark) row.createEl("p", { text: remark });
-    if (record.tags?.length) row.createEl("p", { text: record.tags.join(" · ") });
-    for (const item of record.measurements || []) row.createEl("p", { text: `${item.name}：${item.value}${item.unit ? ` ${item.unit}` : ""}` });
-    for (const part of record.segments || []) row.createEl("p", { text: [part.name, part.sets !== undefined ? `${part.sets} 组` : "", part.movement, part.weight !== undefined ? `${part.weight} kg` : "", part.reps !== undefined ? `${part.reps} 次/组` : ""].filter(Boolean).join(" · ") });
-    if (record.metrics) row.createEl("p", { text: [["steps", "步"], ["distance", "km"], ["calories", "kcal"]].filter(([key]) => record.metrics[key] !== undefined).map(([key, unit]) => `${record.metrics[key]} ${unit}`).join(" · ") });
+    for (const text of model.detailLines(record)) row.createEl("p", { text });
     const buttons = row.createDiv({ cls: "time-list-exercise-actions" });
     const edit = buttons.createEl("button", { text: "编辑", attr: { type: "button" } });
     edit.disabled = Boolean(day.saving);

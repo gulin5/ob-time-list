@@ -173,11 +173,6 @@
 .time-list-exercise-group--minutes { padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-secondary); }
 .time-list-exercise-tools .time-list-exercise-date-tools input { margin: 0; }
 
-.time-list-exercise-date-row { display: flex; justify-content: center; align-items: center; margin-bottom: 12px; }
-.time-list-exercise-date-row > .time-list-life-date-nav { width: 100%; }
-.time-list-exercise-date-row .time-list-exercise-date-tools { display: flex; align-items: center; gap: 8px; }
-.time-list-exercise-date-row .time-list-exercise-date-tools input,
-.time-list-exercise-date-row .time-list-exercise-date-tools button { margin: 0; }
 
 .time-list-exercise-form--configured {
   margin-top: 12px;
@@ -1935,9 +1930,11 @@
 
 /* Daily review: compact shareable report, using the active Obsidian theme. */
 .time-list-summary-section { container-type:inline-size; }
-.time-list-review-controls { display:flex; justify-content:flex-end; align-items:center; gap:5px; width:100%; }
-.time-list-review-controls button { min-height:26px; height:auto; padding:4px 9px; border:1px solid transparent; border-radius:6px; box-shadow:none; background:transparent; color:var(--text-muted); font-size:11px; }
-.time-list-review-controls button.is-active { border-color:var(--background-modifier-border); color:var(--text-normal); font-weight:600; }
+.time-list-review-controls { display:flex; justify-content:flex-end; align-items:center; gap:5px; font-size:10px; letter-spacing:.1em; color:var(--text-muted); }
+.time-list-review-switch-divider { color:var(--text-muted); font-size:10px; opacity:.8; }
+.time-list-review-header-right { display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; gap:2px; flex-shrink:0; }
+.time-list-root .time-list-review-controls button { min-height:18px; height:18px; padding:0; border:0!important; border-radius:0; box-shadow:none!important; background:transparent!important; color:var(--text-muted); font-size:10px; letter-spacing:.1em; line-height:18px; }
+.time-list-root .time-list-review-controls button.is-active { color:var(--life-accent,var(--text-normal)); font-weight:650; }
 .time-list-daily-review { width:100%; box-sizing:border-box; border:1px solid var(--background-modifier-border); border-radius:14px; padding:20px 20px 16px; overflow:hidden; background:transparent; }
 .time-list-review-header { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; padding-bottom:15px; border-bottom:1px solid var(--background-modifier-border); }
 .time-list-review-eyebrow { color:var(--text-muted); font-size:10px; letter-spacing:.1em; margin-bottom:4px; }
@@ -1993,7 +1990,8 @@
 
 
 /* Fixed meal recording: selection and asynchronous saving must not change the layout. */
-.time-list-meals-section .time-list-life-checkin { gap:12px; }
+.time-list-meals-section .time-list-life-checkin { gap:12px; padding-top:12px; }
+.time-list-meals-section .time-list-meal-fixed:first-child { padding-top:0; border-top:0; }
 .time-list-meals-section .time-list-life-heading { min-height:22px; height:22px; justify-content:flex-end; gap:7px; }
 .time-list-meal-status { font-size:11px; color:var(--text-muted); min-height:18px; }
 .time-list-meals-section button.time-list-meal-retry { min-height:20px; height:20px; padding:0 5px; font-size:11px; visibility:hidden; }
@@ -2022,4 +2020,141 @@
   .time-list-meals-section .time-list-meal-choice-line button.time-list-life-chip { font-size:10px; }
   .time-list-meal-choice-line .time-list-life-chips { gap:2px; }
   .time-list-meal-optional { grid-template-columns:minmax(0,1fr) 76px; gap:4px; }
+}
+
+
+/* Expense recording uses integer cents and a compact, stable mobile-first form. */
+.time-list-expenses { display:flex; flex-direction:column; gap:15px; }
+.time-list-expense-status { min-height:17px; font-size:10px; line-height:1.5; color:var(--text-muted); text-align:right; overflow-wrap:anywhere; }
+.time-list-expense-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:23px; }
+.time-list-expense-heading > strong,.time-list-expense-quick>strong { font-size:14px; font-weight:600; }
+.time-list-expense-quick,.time-list-expense-form,.time-list-expense-history,.time-list-expense-rules { border-bottom:1px solid var(--background-modifier-border); padding:0 2px 12px; }
+.time-list-expense-quick-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-top:8px; }
+.time-list-expense-quick-grid > .time-list-expense-hint { grid-column:1/-1; }
+.time-list-expenses button.time-list-expense-quick-item { display:flex; justify-content:space-between; align-items:center; gap:5px; min-width:0; height:35px; padding:4px 7px; border:1px solid var(--background-modifier-border); border-radius:8px; background:transparent; box-shadow:none; }
+.time-list-expense-quick-item span { font-size:11px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.time-list-expense-quick-item strong { color:var(--life-accent); font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.time-list-expense-form { display:grid; gap:9px; }
+.time-list-expense-amount { display:flex; align-items:center; min-height:44px; gap:7px; padding:0 12px; border:1px solid var(--background-modifier-border); border-radius:9px; background:transparent; }
+.time-list-expense-amount:focus-within { border-color:var(--life-accent); }
+.time-list-expense-amount > span { flex:none; font-size:18px; font-weight:500; line-height:1; color:var(--text-muted); }
+.time-list-expenses .time-list-expense-amount > input[type="text"],
+.time-list-expenses .time-list-expense-amount > input[type="text"]:focus { flex:1; width:0; min-width:0; height:42px; margin:0; padding:0; border:0 !important; outline:none !important; box-shadow:none !important; background:transparent !important; border-radius:0; font-size:22px; font-weight:500; font-variant-numeric:tabular-nums; }
+.time-list-expense-amount input::placeholder { color:var(--text-faint); font-weight:400; }
+.time-list-expense-categories { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; }
+.time-list-expenses button.time-list-expense-category { height:32px; min-width:0; padding:3px; color:var(--text-muted); background:transparent; border:1px solid transparent; border-radius:7px; box-shadow:none; font-size:11px; }
+.time-list-expenses button.time-list-expense-category.is-active { color:var(--life-accent); border-color:var(--life-border); font-weight:600; }
+.time-list-expense-note { width:100%; min-width:0; height:33px; background:transparent; border:1px solid var(--background-modifier-border); border-radius:7px; font-size:12px; }
+.time-list-expenses button.time-list-expense-save { width:100%; min-width:0; min-height:36px; background:transparent; color:var(--life-accent); border:1px solid var(--life-border); border-radius:8px; font-weight:600; box-shadow:none; }
+.time-list-expenses button.time-list-expense-save:disabled { opacity:.45; cursor:default; }
+.time-list-expense-total { font-size:18px!important; color:var(--life-accent); font-variant-numeric:tabular-nums; }
+.time-list-expense-list { display:grid; gap:0; margin-top:7px; }
+.time-list-expense-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:7px; padding:9px 0; border-bottom:1px solid var(--background-modifier-border); }
+.time-list-expense-row:last-child { border-bottom:0; }
+.time-list-expense-copy { display:flex; flex-direction:column; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.time-list-expense-copy strong { font-size:12px; font-weight:600; }
+.time-list-expense-value { font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.time-list-expense-hint { color:var(--text-muted); font-size:10px; line-height:1.45; }
+.time-list-expense-row-actions,.time-list-expense-actions { display:flex; align-items:center; gap:4px; }
+.time-list-expenses button.time-list-expense-link { min-width:0; height:25px; padding:0 4px; font-size:10px; white-space:nowrap; background:transparent; border:0; color:var(--text-muted); box-shadow:none; }
+.time-list-expense-actions > button.time-list-expense-save { flex:1; }
+.callout[data-callout="time-list-expenses"] { --callout-color: 82, 139, 112; --callout-icon: wallet; border:1px solid var(--background-modifier-border); background:transparent; }
+.callout[data-callout="time-list-expenses"] .callout-content { background:transparent; }
+@container (max-width:340px) {
+  .time-list-expense-row { gap:4px; }
+  .time-list-expenses button.time-list-expense-link { padding:0 2px; }
+  .time-list-expense-quick-grid { gap:4px; }
+}
+.time-list-expense-rules .time-list-expense-status:empty { display:none; }
+.time-list-expense-rules .time-list-icon-button { width:26px; min-width:26px; height:24px; min-height:24px; padding:0; color:var(--text-muted); }
+
+
+/* Identical date navigator in exercise, meals and expenses. */
+.time-list-record-date { display:grid; gap:3px; width:100%; margin:0; }
+.time-list-meals-section { display:flex; flex-direction:column; gap:15px; }
+.time-list-records .time-list-record-date-nav { display:grid; grid-template-columns:24px minmax(0,1fr) 24px auto auto; align-items:center; gap:4px; width:100%; }
+.time-list-records .time-list-record-date-nav > input { box-sizing:border-box; width:100%; min-width:0; height:32px; margin:0; padding:4px; color:var(--text-normal); background:transparent; border:1px solid var(--background-modifier-border); border-radius:7px; font:inherit; font-size:12px; }
+.time-list-records .time-list-record-date-nav > button { box-sizing:border-box; height:32px; min-height:32px; margin:0; padding:4px 6px; background:transparent; box-shadow:none; border:0; color:var(--text-muted); font-size:11px; }
+.time-list-records .time-list-record-date-nav > .time-list-icon-button { width:24px; min-width:24px; padding:0; }
+.time-list-records .time-list-record-date-nav > button:disabled { opacity:.3; cursor:default; }
+.time-list-meals-section .time-list-record-date { position:relative; }
+.time-list-meal-date-status { position:absolute; top:100%; right:0; display:flex; justify-content:flex-end; align-items:center; height:15px; gap:4px; }
+.time-list-meal-date-status .time-list-meal-status { min-height:0; line-height:15px; font-size:10px; }
+.time-list-meal-date-status button.time-list-meal-retry { height:15px; min-height:15px; line-height:15px; }
+
+/* Compact daily task date switch. */
+.time-list-root .time-list-task-date-row { display:flex; align-items:center; gap:8px; box-sizing:border-box; padding:0 12px; flex:0 0 auto; }
+.time-list-task-date-row .time-list-create-button { flex:1; width:auto; min-width:0; }
+.time-list-task-date-switch { display:flex; align-items:center; gap:4px; flex:none; }
+.time-list-root button.time-list-task-date-choice { min-width:38px; height:28px; min-height:28px; padding:2px 6px; border:1px solid transparent; border-radius:7px; background:transparent; box-shadow:none; color:var(--text-muted); font-size:11px; }
+.time-list-root button.time-list-task-date-choice.is-active { border-color:var(--background-modifier-border); color:var(--text-normal); font-weight:600; }
+
+/* Monthly record views share month navigation, but keep learning visuals intact. */
+.time-list-calendar-metric-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; border-bottom:1px solid var(--background-modifier-border); }
+.time-list-root .time-list-calendar-metric-tabs button { height:32px; min-width:0; padding:4px; border:0; border-bottom:2px solid transparent; border-radius:0; color:var(--text-muted); background:transparent; box-shadow:none; font-size:12px; }
+.time-list-root .time-list-calendar-metric-tabs button.is-active { color:var(--text-normal); border-bottom-color:var(--life-accent,#528b70); font-weight:600; }
+.time-list-record-month-total { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:4px 8px; padding:8px 2px 12px; color:var(--text-muted); font-size:12px; }
+.time-list-record-month-total strong { color:var(--text-normal); font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.time-list-record-month-warning { flex-basis:100%; color:var(--text-error); font-size:10px; }
+.time-list-record-month-grid .time-list-record-month-cell { min-width:0; padding:5px 3px; align-items:center; gap:3px; text-align:center; }
+.time-list-record-month-grid.is-expense .time-list-record-month-cell { min-height:55px; }
+.time-list-record-month-grid.is-exercise .time-list-record-month-cell { min-height:72px; }
+.time-list-record-month-cell .time-list-calendar-date { line-height:1.25; }
+.time-list-record-month-value { max-width:100%; color:var(--text-normal); line-height:1.25; font-size:10px; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.time-list-record-month-grid.is-expense .time-list-record-month-value { color:color-mix(in srgb,#ad865a 75%,var(--text-normal)); }
+.time-list-record-month-value.is-error { color:var(--text-error); font-size:9px; }
+.time-list-calendar-project-tag { box-sizing:border-box; max-width:100%; width:100%; border-radius:3px; background:color-mix(in srgb,var(--project-color) 22%,transparent); color:var(--text-normal); border-left:2px solid var(--project-color); padding:2px 1px; font-size:10px; line-height:1.15; overflow-wrap:anywhere; }
+
+/* Consistent visual spacing for plugin-owned record callouts only. */
+.callout:is([data-callout="time-list-life"],[data-callout="time-list-exercise"],[data-callout="time-list-expenses"]) { margin-block:12px !important; }
+
+
+/* Obsidian's live-preview embed hover frame is redundant for our own callouts. */
+.markdown-source-view.mod-cm6 :is(.cm-embed-block,.cm-callout):has(.callout:is([data-callout="time-list-life"],[data-callout="time-list-exercise"],[data-callout="time-list-expenses"])) {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+.markdown-source-view.mod-cm6 :is(.cm-embed-block,.cm-callout):has(.callout:is([data-callout="time-list-life"],[data-callout="time-list-exercise"],[data-callout="time-list-expenses"])):is(:hover,:focus-within,.cm-active) {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+
+/* Native CodeMirror editing, styled as a continuous record card while selected. */
+.markdown-source-view.mod-cm6 .cm-line.time-list-native-card-line { --blockquote-border-thickness:0; border-left:1px solid var(--background-modifier-border)!important; border-right:1px solid var(--background-modifier-border)!important; padding-inline-start:calc(14px + var(--time-list-native-indent,0em))!important; padding-inline-end:14px!important; background:transparent; }
+.markdown-source-view.mod-cm6 .cm-line.time-list-native-card-top { border-top:1px solid var(--background-modifier-border)!important; border-radius:8px 8px 0 0; padding-top:10px!important; font-weight:700; }
+.markdown-source-view.mod-cm6 .cm-line.time-list-native-card-bottom { border-bottom:1px solid var(--background-modifier-border)!important; border-radius:0 0 8px 8px; padding-bottom:10px!important; }
+.markdown-source-view.mod-cm6 .cm-line.time-list-native-card-top.time-list-native-card-bottom { border-radius:8px; }
+.time-list-native-card-bullet { color:var(--text-muted); display:inline-block; margin-right:.45em; }
+.time-list-native-inline-bold { font-weight:700; }
+.time-list-native-inline-italic { font-style:italic; }
+.time-list-native-inline-strike { text-decoration:line-through; }
+.time-list-native-inline-code { font-family:var(--font-monospace); }
+
+/* Match rendered callout geometry, overriding Obsidian quote/list negative indents. */
+.markdown-source-view.mod-cm6.is-live-preview .cm-line.time-list-native-card-line { box-sizing:border-box; text-indent:0!important; padding-inline-start:var(--time-list-row-left,40px)!important; padding-inline-end:14px!important; margin-inline:0!important; line-height:var(--time-list-row-height,var(--line-height-normal))!important; }
+.markdown-source-view.mod-cm6.is-live-preview .cm-line.time-list-native-card-line::before { border-inline-start:0!important; }
+.markdown-source-view.mod-cm6.is-live-preview .cm-line.time-list-native-card-list { padding-inline-start:var(--time-list-row-left,calc(56px + var(--time-list-native-indent,0) * 2em))!important; text-indent:0!important; }
+.markdown-source-view.mod-cm6.is-live-preview .cm-line.time-list-native-card-top { padding-top:var(--time-list-card-top,14px)!important; padding-inline-start:var(--time-list-row-left,40px)!important; }
+.markdown-source-view.mod-cm6.is-live-preview .cm-line.time-list-native-card-bottom { padding-bottom:var(--time-list-card-bottom,14px)!important; }
+.time-list-native-card-bullet { width:18px; margin:0!important; text-indent:0!important; }
+
+/* Touch targets and narrow phone layouts; desktop presentation is unchanged. */
+.is-mobile .time-list-root :is(.time-list-exercise-chips button,.time-list-life-chip,.time-list-expense-category,.time-list-expense-quick-item,.time-list-expense-save,.time-list-meal-health-button,.time-list-meal-repeat,.time-list-task-date-choice,.time-list-calendar-metric-tabs button,.time-list-records-tabs button,.time-list-review-controls button) { min-height:44px!important; height:auto!important; }
+.is-mobile .time-list-root :is(.time-list-meal-optional input,.time-list-expense-note,.time-list-exercise-field input) { min-height:44px; font-size:16px; box-sizing:border-box; }
+.is-mobile .time-list-root .time-list-record-date-nav > input { min-height:44px; font-size:16px; min-width:0; }
+.is-mobile .time-list-root .time-list-record-date-nav > button { min-height:44px; height:auto; }
+.is-mobile .time-list-root .time-list-record-date-nav > .time-list-icon-button { min-width:36px; width:36px; }
+.is-mobile .time-list-root .time-list-record-date-nav { grid-template-columns:36px minmax(0,1fr) 36px auto auto; }
+.is-mobile .time-list-root .time-list-meal-date-status:has(button.time-list-meal-retry:not(:disabled)) { position:static; height:auto; }
+.is-mobile .time-list-root .time-list-meal-date-status button.time-list-meal-retry:not(:disabled) { min-height:44px; }
+@media (max-width:390px) {
+  .is-mobile .time-list-root .time-list-record-date-nav { grid-template-columns:36px minmax(0,1fr) 36px; }
+  .is-mobile .time-list-root .time-list-record-date-nav > :nth-child(4) { grid-column:2; justify-self:end; }
+  .is-mobile .time-list-root .time-list-record-date-nav > :nth-child(5) { grid-column:3; justify-self:end; }
+  .is-mobile .time-list-root .time-list-meal-choice-line .time-list-life-chips { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .is-mobile .time-list-daily-review { padding-inline:12px; }
+  .is-mobile .time-list-review-meal-row { grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) auto; }
+  .is-mobile .time-list-review-meal-quality { overflow-wrap:anywhere; }
 }

@@ -357,3 +357,172 @@ test("总结在未打开运动面板时也读取当天运动，删除记录后�
   await env.plugin.reloadFileState();
   assert.deepEqual(plain(env.plugin.summaryExercise.records), []);
 });
+
+
+test("固定规则启动补记、再次运行去重、已删历史不重建，每日总结只读金额", async () => {
+  const expense = require("../features/records/expense-model");
+  const earlier = h.shiftDateKey(date, -1), earlierPath = "Daily/" + earlier + ".md";
+  const rule = { id: "rule-a", cents: 3250, category: "餐饮", note: "测试固定", period: "daily", start: earlier, through: "", enabled: true };
+  const env = await ready(setup({ [dailyPath]: "# 今日\n", [earlierPath]: "# 昨日\n" }, { storageVersion: 2, settings: { dailyFolder: "Daily", expenseRules: [rule] } }));
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.plugin.getDailyExpenseTotal(date), 32.5);
+  assert.equal(env.plugin.getDailyExpenseTotal(earlier), 32.5);
+  const before = env.files.get(dailyPath);
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.files.get(dailyPath), before);
+  const old = expense.read(before).records[0];
+  await env.plugin.mutateDailyNote(date, (markdown) => expense.changeRecord(markdown, old, old, true));
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.plugin.getDailyExpenseTotal(date), 0);
+  assert.equal(expense.read(env.files.get(dailyPath)).records.length, 0);
+  assert.equal(env.plugin.getDailyExpenseTotal(earlier), 32.5);
+  // Externally deleting a previously processed note must not recreate it.
+  env.files.delete(earlierPath);
+  await env.plugin.reloadFileState();
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.files.has(earlierPath), false);
+  assert.equal(env.plugin.getDailyExpenseTotal(earlier), null);
+});
+
+
+test("固定支出配置文档作为唯一编辑来源，旧规则迁移，修改已生效规则不改当日历史，坏表停止生成", async () => {
+  const config = require("../features/records/expense-config");
+  const filePath = "Daily/daily expense.md";
+  const old = { id: "fixed-demo", cents: 2000, category: "餐饮", note: "早餐", period: "daily", start: date, through: "", enabled: true };
+  const env = await ready(setup({ [dailyPath]: "# 原日记\n" }, { storageVersion: 2, settings: { dailyFolder: "Daily", expenseRules: [old] } }));
+  assert.ok(env.files.has(filePath));
+  assert.equal(config.parse(env.files.get(filePath))[0].id, old.id);
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.plugin.getDailyExpenseTotal(date), 20);
+  const diary = env.files.get(dailyPath);
+  env.files.set(filePath, config.template([{ ...old, cents: 3500 }]));
+  await env.plugin.reloadFileState();
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.files.get(dailyPath), diary);
+  env.files.set(filePath, "损坏的表格");
+  await env.plugin.reloadFileState();
+  assert.ok(env.plugin.expenseConfigError);
+  await env.plugin.generateRecurringExpenses();
+  assert.equal(env.files.get(dailyPath), diary);
+  env.files.set(filePath, config.template());
+  await env.plugin.reloadFileState();
+  assert.equal(env.plugin.settings.expenseRules.length, 0);
+  assert.equal(env.files.get(dailyPath), diary);
+});
+
+test("任务昨天和今天切换，补记只写历史日记且不伪造时间", async () => {
+  const yesterday = h.shiftDateKey(date, -1);
+  const yesterdayPath = `Daily/${yesterday}.md`;
+  const todayNote = taskNote([task()]);
+  const oldTask = task({ id: "y1", uid: "y1", date: yesterday, title: "昨天阅读" });
+  const oldNote = h.replaceDailyNoteTaskBlock("# 昨天正文\n", [oldTask], [], yesterday);
+  const env = await ready(setup({ [dailyPath]: todayNote, [yesterdayPath]: oldNote }));
+  const p = env.plugin;
+  assert.equal(p.getTaskDate(), date);
+  assert.equal(p.selectTaskDate(h.shiftDateKey(date, 1)), false);
+  assert.equal(p.selectTaskDate(yesterday), true);
+  assert.equal(p.getTaskDate(), yesterday);
+  await p.addTasks("补记学习");
+  const added = p.state.tasks.find(item => item.title === "补记学习");
+  assert.equal(added.date, yesterday);
+  assert.equal(await p.startPomodoro(added.id), false);
+  assert.equal(await p.appendManualTime(added.id, { minutes: 20 }), true);
+  assert.equal(await p.finishTask(added.id, { summary: "补记" }), true);
+  assert.equal(await p.appendManualTime(added.id, { minutes: 5 }), true);
+  assert.equal(env.files.get(dailyPath), todayNote);
+  const saved = h.parseDailyNoteTasks(env.files.get(yesterdayPath), yesterday).find(item => item.title === "补记学习");
+  assert.equal(saved.actualMinutes, 25);
+  assert.equal(saved.status, "completed");
+  assert.equal(saved.completedAt, "");
+  assert.deepEqual(plain(saved.manualEntries.map(item => item.recordedAt)), ["", ""]);
+  assert.equal(p.buildCalendarTimelineEntries([saved], yesterday).length, 2);
+  assert.equal(p.getTodayTasks().length, 1);
+  assert.equal(p.selectTaskDate(date), true);
+  assert.equal(p.getTaskDate(), date);
+});
+
+test("月历运动和消费读取历史文件，不依赖记录面板，月份合计及外部删除正确", async () => {
+  const ex = require("../features/records/exercise-model");
+  const exp = require("../features/records/expense-model");
+  const first = "2026-11-01", second = "2026-11-02", third = "2026-11-03", previous = "2026-10-31";
+  const paths = [first, second, third, previous].map(day => "Daily/" + day + ".md");
+  const record = (id, project, minutes) => ({ id, project, minutes, content: "私人备注", details: "" });
+  const bill = (id, cents) => ({ id, cents, category: "餐饮", note: "私人消费细节" });
+  const firstNote = exp.write(ex.writeRecords(h.buildLifeRecordBlock({ exercise: { type: "旧运动", minutes: 99 } }, first), [record("x1", "普拉提", 30), record("x2", "普拉提", 15), record("x3", "走路", 10)]), { records: [bill("e1", 650), bill("e2", 1350)] });
+  const secondNote = exp.write(h.buildLifeRecordBlock({ exercise: { type: "泰拳", minutes: 60 } }, second), { records: [bill("e3", 100)] });
+  const previousNote = exp.write(ex.writeRecords("# 日记", [record("x4", "游泳", 90)]), { records: [bill("e4", 999)] });
+  const env = await ready(setup({ [paths[0]]: firstNote, [paths[1]]: secondNote, [paths[2]]: "# 无记录", [paths[3]]: previousNote }));
+  const p = env.plugin;
+  assert.equal(p.exerciseUI, undefined);
+  p.summaryMonth = "2026-11"; p.summaryFocusDate = first; p.calendarPanelMode = "timeline";
+  assert.equal(p.getCalendarMetric(), "study");
+  assert.deepEqual(plain(p.getCalendarRecordDay(first, "exercise")), { minutes: 55, projects: [{ name: "普拉提", minutes: 45 }, { name: "走路", minutes: 10 }] });
+  assert.equal(p.getCalendarRecordDay(second, "exercise").minutes, 60);
+  assert.equal(p.getCalendarRecordDay(first, "expenses").amount, 2000);
+  assert.equal(p.getCalendarRecordDay(third, "expenses").amount, null);
+  class Element {
+    constructor(props = {}) { this.props = props; this.children = []; this.events = {}; }
+    createEl(tag, props) { const el = new Element(props); this.children.push(el); return el; }
+    createDiv(props) { return this.createEl("div", props); }
+    createSpan(props) { return this.createEl("span", props); }
+    addClass() {}
+    addEventListener(name, fn) { this.events[name] = fn; }
+    setAttribute(name, value) { (this.props.attr ||= {})[name] = value; }
+    all(fn) { return [...(fn(this) ? [this] : []), ...this.children.flatMap(c => c.all(fn))]; }
+  }
+  const root = new Element();
+  p.calendarMetric = "exercise"; p.renderCalendar(root);
+  assert.ok(root.all(el => el.props.text === "1h55m").length);
+  const exerciseGrid=root.all(el=>el.props.cls?.includes("time-list-record-month-grid"))[0];
+  assert.equal(exerciseGrid.children.length,36); // Nov 2026 starts Sunday: 6 blanks + 30 days.
+  assert.equal(exerciseGrid.children[0].props.cls,"time-list-calendar-leading-blank");
+  assert.equal(exerciseGrid.children[6].props.attr["data-date"],first);
+  assert.equal(exerciseGrid.children.at(-1).props.attr["data-date"],"2026-11-30");
+  assert.equal(root.all(el=>el.props.attr?.["data-date"]===previous).length,0);
+  assert.ok(root.all(el => el.props.text === "55m").length);
+  assert.ok(root.all(el => el.props.text === "普拉提").length);
+  assert.equal(root.all(el => el.props.text === "私人备注").length, 0);
+  root.all(el => el.props.text === "消费")[0].events.click();
+  const spent = new Element(); p.renderCalendar(spent);
+  assert.equal(p.getCalendarMetric(), "expenses");
+  const expenseGrid=spent.all(el=>el.props.cls?.includes("time-list-record-month-grid"))[0];
+  assert.equal(expenseGrid.children.length,36);
+  assert.ok(spent.all(el => el.props.text === "¥21.00").length);
+  assert.ok(spent.all(el => el.props.text === "¥20.00").length);
+  assert.equal(spent.all(el => el.props.text === "私人消费细节").length, 0);
+  assert.equal(spent.all(el => el.props.attr?.["aria-label"] === "切换到时间线").length, 0);
+  const blank = spent.all(el => el.props.attr?.["data-date"] === third)[0];
+  assert.equal(blank.children.length, 1);
+  spent.all(el => el.props.text === "学习")[0].events.click();
+  assert.equal(p.getCalendarMetric(), "study");
+  assert.equal(p.calendarPanelMode, "timeline");
+  p.calendarPanelMode="month";
+  const study=new Element();p.renderSummaryCalendar(study);
+  const studyGrid=study.all(el=>el.props.cls==="time-list-calendar-grid")[0];
+  assert.equal(studyGrid.children.length,36);
+  assert.equal(studyGrid.children[6].props.attr["aria-label"].slice(0,10),first);
+  assert.equal(studyGrid.children.at(-1).props.attr["aria-label"].slice(0,10),"2026-11-30");
+  env.files.delete(paths[0]); await p.reloadFileState();
+  assert.equal(p.getCalendarRecordDay(first, "exercise").minutes, 0);
+  assert.equal(p.getCalendarRecordDay(first, "expenses").amount, null);
+});
+
+test("直接编辑日记触发 vault 刷新，学习运动饮食消费及月历更新，删除不恢复旧缓存",async()=>{
+ const ex=require("../features/records/exercise-model"),exp=require("../features/records/expense-model");
+ const make=(mins,kcal,cents)=>exp.write(ex.writeRecords(taskNote([task({status:"completed",actualMinutes:mins})],h.buildLifeRecordBlock({meals:{breakfast:{source:"home",calories:kcal}}},date)),[{id:"ex",project:"步行",minutes:mins,content:"",details:""}]),{records:[{id:"exp",cents,category:"交通",note:""}]});
+ const env=await ready(setup({[dailyPath]:make(20,123,600)})),p=env.plugin;
+ p.exerciseUI={folder:"Daily",date,days:new Map([[date,{records:[],loaded:true,draft:{}}]])};
+ env.files.set(dailyPath,make(35,0,850));p.handleVaultChange(env.asFile(dailyPath));
+ await new Promise(resolve=>setTimeout(resolve,250));await p.fileOperationQueue;
+ assert.equal(p.getTodayTasks()[0].actualMinutes,35);
+ assert.equal(p.summaryExercise.records[0].minutes,35);
+ assert.equal(p.exerciseUI.days.get(date).records[0].minutes,35);
+ assert.equal(p.getLifeRecord(date).meals.breakfast.calories,0);
+ assert.equal(p.getDailyExpenseTotal(date),8.5);
+ assert.equal(p.getCalendarRecordDay(date,"expenses").amount,850);
+ assert.equal(p.getCalendarRecordDay(date,"exercise").minutes,35);
+ env.files.set(dailyPath,"# 日记");p.handleVaultChange(env.asFile(dailyPath));await new Promise(resolve=>setTimeout(resolve,250));await p.fileOperationQueue;
+ assert.equal(p.getTodayTasks().length,0);assert.equal(p.summaryExercise.records.length,0);
+ assert.equal(p.exerciseUI.days.get(date).records.length,0);assert.equal(p.getDailyExpenseTotal(date),null);
+ assert.equal(p.getLifeRecord(date).meals.breakfast.calories,undefined);
+});

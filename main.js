@@ -21,6 +21,10 @@ const DEFAULT_SETTINGS = {
   lifeCheckinFile: "",
   exerciseConfigFile: "",
   summaryChartMode: "ring",
+  inlineRecordEditor: true,
+  expenseRules: [],
+  expenseConfigFile: "",
+  expenseRuleRetired: {},
 };
 const TIME_LIST_BLOCK_START = "<!-- time-list:start -->";
 const TIME_LIST_BLOCK_END = "<!-- time-list:end -->";
@@ -144,6 +148,27 @@ class TimeListSettingTab extends PluginSettingTab {
             this.plugin.render();
           });
       });
+
+
+    new Setting(containerEl)
+      .setName("固定支出配置文件")
+      .setDesc("默认位于日记文件夹下的 daily expense.md，到文档中维护规则。")
+      .addText((text) => {
+        text.setPlaceholder("留空使用默认文档")
+          .setValue(this.plugin.settings.expenseConfigFile || "")
+          .onChange(async (value) => {
+            this.plugin.settings.expenseConfigFile = normalizeFileInput(value);
+            await this.plugin.savePluginData();
+            await this.plugin.refreshToday(true);
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("日记框内编辑")
+      .setDesc("开启后，在实时预览中直接编辑日记记录框；关闭可恢复 Obsidian 原生编辑。源码模式始终可用。")
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.inlineRecordEditor !== false).onChange(async value => {
+        this.plugin.settings.inlineRecordEditor=value; await this.plugin.savePluginData(); this.plugin.app.workspace.updateOptions?.();
+      }));
 
     new Setting(containerEl)
       .setName("数据保存")
@@ -316,6 +341,7 @@ class DailyTimeListPlugin extends Plugin {
     await this.loadPluginData();
 
     this.currentTab = "tasks";
+    this.taskDate = "";
     this.summaryMonth = monthKey(todayKey());
     this.analysisMonth = monthKey(todayKey());
     this.lifeMonth = monthKey(todayKey());
@@ -325,6 +351,7 @@ class DailyTimeListPlugin extends Plugin {
     this.lifeDrafts = new Map();
     this.summaryFocusDate = todayKey();
     this.calendarPanelMode = "month";
+    this.calendarMetric = "study";
     this.calendarNoteCache = new Map();
     this.calendarLoadedDates = new Set();
     this.calendarLoadingDates = new Set();
@@ -332,9 +359,10 @@ class DailyTimeListPlugin extends Plugin {
     this.view = null;
     this.lastDailyNoteSyncAt = 0;
     try { await this.reloadFileState(); } catch (error) { notice(`读取笔记失败：${error.message}`); }
+    this.expenseRunDate = todayKey();
 
     this.registerView(VIEW_TYPE_TIME_LIST, (leaf) => new TimeListView(leaf, this));
-    this.registerEditorExtension(createTaskMetadataEditorExtension());
+    this.registerEditorExtension(createTaskMetadataEditorExtension(() => this.settings.inlineRecordEditor !== false));
     this.addSettingTab(new TimeListSettingTab(this.app, this));
 
     this.addRibbonIcon("clock", "Daily Time List", () => this.activateView());
@@ -344,6 +372,13 @@ class DailyTimeListPlugin extends Plugin {
       name: "打开 Daily Time List 侧栏",
       callback: () => this.activateView(),
     });
+
+    this.addCommand({ id: "add-expense", name: "记一笔消费", callback: async () => {
+      this.currentTab = "records"; this.recordsTab = "expenses";
+      if (this.expenseUI) this.expenseUI.date = todayKey();
+      await this.activateView(); this.render();
+      this.view?.contentEl.querySelector(".time-list-expense-amount input")?.focus();
+    } });
 
     this.addCommand({
       id: "insert-today-date",
@@ -364,6 +399,7 @@ class DailyTimeListPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.startTicker();
       this.render();
+      void this.generateRecurringExpenses();
     });
   }
 
@@ -413,7 +449,9 @@ class DailyTimeListPlugin extends Plugin {
   async reloadFileState() {
     await this.loadLifeCheckinOptions();
     await this.loadExerciseConfig();
+    await this.loadExpenseConfig();
     const exerciseSnapshots = new Map();
+    const expenseSnapshots = new Map();
     const tasks = [];
     const lifeRecords = {};
     const dismissedHabitTasks = {};
@@ -429,7 +467,11 @@ class DailyTimeListPlugin extends Plugin {
         if (dateFiles.has(date)) throw new Error(`${date} 对应多个日记文件：${dateFiles.get(date)}、${file.path}。请保留一个对应日期的文件。`);
         dateFiles.set(date, file.path);
         const content = await this.app.vault.read(file);
-        if (this.exerciseUI || date === todayKey()) {
+        if (content.includes("daily-life-log:expenses:") || content.includes("[!time-list-expenses] 消费记录")) {
+          try { const expense = expenseModel.read(content); if (expense.exists) expenseSnapshots.set(date, expense); }
+          catch (error) { expenseSnapshots.set(date, { records: [], error: error.message, exists: false }); }
+        }
+        if (this.exerciseUI || date === todayKey() || content.includes("daily-life-log:exercise:") || content.includes("daily-life-log:activity:") || content.includes("[!time-list-exercise]")) {
           try { exerciseSnapshots.set(date, { records: exerciseModel.readRecords(content) }); }
           catch (error) { exerciseSnapshots.set(date, { records: [], error: error.message }); }
           try { exerciseSnapshots.get(date).activity = exerciseActivity.read(content); }
@@ -454,6 +496,8 @@ class DailyTimeListPlugin extends Plugin {
       this.calendarLoadedDates = new Set(cache.keys());
       this.fileReadError = "";
       this.summaryExercise = { date: todayKey(), ...(exerciseSnapshots.get(todayKey()) || { records: [], activity: {} }) };
+      this.expenseSnapshots = expenseSnapshots;
+      this.exerciseSnapshots = exerciseSnapshots;
       exercisePanel.syncFromFiles(this, exerciseSnapshots);
     } catch (error) {
       this.state = clone(DEFAULT_STATE);
@@ -461,9 +505,124 @@ class DailyTimeListPlugin extends Plugin {
       this.calendarLoadedDates = new Set();
       this.fileReadError = error.message;
       this.summaryExercise = null;
+      this.expenseSnapshots = new Map();
+      this.exerciseSnapshots = new Map();
       exercisePanel.syncFromFiles(this, new Map(), error.message);
       throw error;
     }
+  }
+
+
+
+  getExpenseConfigPath() {
+    const explicit = normalizeFileInput(this.settings.expenseConfigFile);
+    const folder = normalizeFolderInput(this.settings.dailyFolder);
+    return explicit || (folder ? normalizePath((folder === "/" ? "" : folder + "/") + "daily expense.md") : "");
+  }
+
+  async loadExpenseConfig() {
+    const path = this.getExpenseConfigPath();
+    if (!path) { this.expenseConfigError = "请先设置日记文件夹"; return; }
+    try {
+      let file = this.app.vault.getAbstractFileByPath(path);
+      const legacy = !this.settings.expenseConfigSourcePath && Array.isArray(this.settings.expenseRules) ? this.settings.expenseRules : [];
+      // Migrate legacy in-plugin rules exactly once. A subsequently missing file must not revive rules.
+      if (!file && legacy.length) {
+        const folder = path.split("/").slice(0, -1).join("/");
+        if (folder) await this.ensureFolderExists(folder);
+        file = await this.app.vault.create(path, expenseConfig.template(legacy));
+      }
+      if (!file || file.extension !== "md") { this.expenseConfigError = "固定支出文档未找到，点击编辑图标创建"; return; }
+      const parsed = expenseConfig.parse(await this.app.vault.read(file));
+      if (path !== this.getExpenseConfigPath()) return;
+      const sameSource = !this.settings.expenseConfigSourcePath || this.settings.expenseConfigSourcePath === path;
+      const oldRules = sameSource && Array.isArray(this.settings.expenseRules) ? this.settings.expenseRules : [];
+      const oldRetired = sameSource ? this.settings.expenseRuleRetired || {} : {};
+      const next = expenseConfig.reconcile(parsed, oldRules, oldRetired, todayKey());
+      const changed = !sameSource || !this.settings.expenseConfigSourcePath || JSON.stringify(next.rules) !== JSON.stringify(this.settings.expenseRules || []) || JSON.stringify(next.retired) !== JSON.stringify(this.settings.expenseRuleRetired || {});
+      this.expenseConfigError = "";
+      if (changed) {
+        this.settings.expenseRules = next.rules;
+        this.settings.expenseRuleRetired = next.retired;
+        this.settings.expenseConfigSourcePath = path;
+        await this.savePluginData();
+        this.expenseConfigNeedsGeneration = true;
+      }
+    } catch (error) {
+      this.expenseConfigError = error.message;
+    }
+  }
+
+  async openExpenseConfig() {
+    try {
+      const path = this.getExpenseConfigPath();
+      if (!path) throw new Error("请先设置日记文件夹");
+      let file = this.app.vault.getAbstractFileByPath(path);
+      if (!file) {
+        const folder = path.split("/").slice(0, -1).join("/");
+        if (folder) await this.ensureFolderExists(folder);
+        file = await this.app.vault.create(path, expenseConfig.template());
+      }
+      if (file.extension !== "md") throw new Error("固定支出配置不是 Markdown 文件");
+      await this.app.workspace.getLeaf("tab").openFile(file);
+    } catch (error) { notice(error.message); }
+  }
+
+  async generateRecurringExpenses() {
+    if (this.expenseGenerationPromise) return this.expenseGenerationPromise;
+    const folder = normalizeFolderInput(this.settings.dailyFolder);
+    this.expenseConfigNeedsGeneration = false;
+    if (this.expenseConfigError || !folder || !Array.isArray(this.settings.expenseRules) || !this.settings.expenseRules.length) return;
+    const operation = this.queueFileOperation(async () => {
+      const today = todayKey();
+      let changed = false, processed = false;
+      this.expenseGenerationError = "";
+      try {
+        const rules = this.settings.expenseRules.map(expenseModel.normalizeRule);
+        const jobs = new Map();
+        for (const rule of rules) {
+          for (const date of expenseModel.dueDates(rule, today)) {
+            if (!jobs.has(date)) jobs.set(date, []);
+            jobs.get(date).push(rule);
+          }
+        }
+        for (const [date, scheduled] of [...jobs].sort(([a], [b]) => a.localeCompare(b))) {
+          if (folder !== normalizeFolderInput(this.settings.dailyFolder)) throw new Error("日记文件夹已改变，请刷新后重试固定支出");
+          const matches = this.listDailyFolderMarkdownFiles(folder).filter((file) => inferDateKeyFromFile(file) === date);
+          if (matches.length > 1) throw new Error(date + " 对应多个日记文件，请核对固定支出");
+          const file = matches[0] || await this.ensureDailyNoteFile(date);
+          if (!file) throw new Error("无法创建固定支出日记");
+          const records = scheduled.map((rule) => ({ id: expenseModel.recurringId(rule.id, date), cents: rule.cents, category: rule.category, note: rule.note }));
+          await this.app.vault.process(file, (content) => { const next = expenseModel.ensureRecurring(content, records); return next === content ? content : normalizeRecordCalloutSpacing(next); });
+          processed = true;
+          for (const rule of scheduled) {
+            rule.through = date;
+            const current = this.settings.expenseRules.find((item) => item.id === rule.id);
+            if (current) { current.through = date; changed = true; }
+          }
+        }
+      } catch (error) {
+        this.expenseGenerationError = error.message;
+      } finally {
+        if (changed) {
+          try { await this.savePluginData(); }
+          catch (error) { this.expenseGenerationError = "固定支出已写入日记，但进度保存失败：" + error.message; }
+        }
+        if (processed) {
+          try { await this.reloadFileState(); }
+          catch (error) { this.expenseGenerationError = "固定支出读取失败：" + error.message; }
+        }
+        if (processed || this.expenseGenerationError) this.render();
+      }
+    });
+    this.expenseGenerationPromise = operation;
+    try { await operation; }
+    finally { if (this.expenseGenerationPromise === operation) this.expenseGenerationPromise = null; }
+  }
+
+  getDailyExpenseTotal(date) {
+    const snapshot = this.expenseSnapshots?.get(date);
+    return snapshot && !snapshot.error && snapshot.exists ? expenseModel.total(snapshot.records) / 100 : null;
   }
 
   async mutateDailyNote(date, update, create = false) {
@@ -474,7 +633,7 @@ class DailyTimeListPlugin extends Plugin {
       if (matching.length > 1) throw new Error(`${date} 对应多个日记文件，请先核对文件。`);
       const file = create ? await this.ensureDailyNoteFile(date) : this.findDailyNoteFile(date);
       if (!file) throw new Error("日记文件不存在，请检查日记文件夹或刷新列表。");
-      await this.app.vault.process(file, (content) => update(content));
+      await this.app.vault.process(file, (content) => normalizeRecordCalloutSpacing(update(content)));
       try {
         await this.reloadFileState();
       } catch (error) {
@@ -533,6 +692,7 @@ class DailyTimeListPlugin extends Plugin {
   startTicker() {
     this.stopTicker();
     this.timerHandle = window.setInterval(() => {
+      if (this.expenseRunDate !== todayKey()) { this.expenseRunDate = todayKey(); void this.generateRecurringExpenses(); }
       if (this.state.activePomodoro) {
         if (this.currentTab === "life" || this.currentTab === "diary" || this.currentTab === "records") {
           const clock = this.view?.contentEl.querySelector(".time-list-timer-clock");
@@ -558,7 +718,9 @@ class DailyTimeListPlugin extends Plugin {
     const isCheckinFile = checkinPath && [file.path, oldPath].includes(checkinPath);
     const configPath = normalizeFileInput(this.settings.exerciseConfigFile);
     const isConfigFile = configPath && [file.path, oldPath].includes(configPath);
-    if (!isFolder && !isCheckinFile && !isConfigFile && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
+    const expensePath = this.getExpenseConfigPath();
+    const isExpenseConfig = expensePath && [file.path, oldPath].includes(expensePath);
+    if (!isFolder && !isCheckinFile && !isConfigFile && !isExpenseConfig && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
     for (const [key, draft] of this.diaryDrafts || []) {
       if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
     }
@@ -575,6 +737,11 @@ class DailyTimeListPlugin extends Plugin {
     }
 
     const root = this.view.contentEl;
+    if (this.currentTab === "records" && this.recordsTab === "expenses" && this.expenseUI?.folder === this.settings.dailyFolder && this.expenseView?.context === this.mealViewContext(this.expenseUI?.date || todayKey()) && root.contains?.(this.expenseView.section)) {
+      this.expenseView.sync();
+      return;
+    }
+    this.expenseView = null;
     if (this.currentTab === "records" && this.recordsTab === "meals" && this.mealView?.context === this.mealViewContext(this.mealDate || todayKey()) && root.contains?.(this.mealView.section)) {
       this.mealView.sync();
       return;
@@ -598,6 +765,7 @@ class DailyTimeListPlugin extends Plugin {
       addIconButton(headerActions, "list-plus", "导入习惯任务", () => this.importHabitTasks({
         silent: false,
         includeDismissed: true,
+        date: this.currentTab === "tasks" ? this.getTaskDate() : todayKey(),
       }));
     }
     addIconButton(headerActions, "book-open", "日记", () => {
@@ -628,10 +796,6 @@ class DailyTimeListPlugin extends Plugin {
       this.currentTab = "life";
       this.render();
     }, this.currentTab === "life" ? "is-active" : "");
-
-    if (this.currentTab === "tasks") {
-      this.renderCreateRow(toolbar);
-    }
 
     this.renderPomodoro(wrapper);
 
@@ -683,7 +847,8 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   renderCreateRow(parent) {
-    const row = parent.createDiv({ cls: "time-list-create-row" });
+    const row = parent.createDiv({ cls: "time-list-create-row time-list-task-date-row" });
+    const date = this.getTaskDate();
     const button = row.createEl("button", {
       cls: "time-list-create-button mod-cta",
       attr: {
@@ -694,17 +859,25 @@ class DailyTimeListPlugin extends Plugin {
     });
     appendInlineIcon(button, "plus");
     button.createEl("strong", { text: "新建任务" });
-    button.addEventListener("click", () => this.openCreateTaskModal());
+    button.addEventListener("click", () => this.openCreateTaskModal(date));
+    const choices = row.createDiv({ cls: "time-list-task-date-switch", attr: { role: "group", "aria-label": "任务日期" } });
+    for (const [key, label] of [[shiftDateKey(todayKey(), -1), "昨天"], [todayKey(), "今天"]]) {
+      const choice = choices.createEl("button", { text: label, cls: "time-list-task-date-choice" + (date === key ? " is-active" : ""), attr: { type: "button", "aria-pressed": String(date === key) } });
+      choice.addEventListener("click", () => this.selectTaskDate(key));
+    }
   }
 
   renderTasks(wrapper) {
-    const section = wrapper.createDiv({ cls: "time-list-section" });
+    const section = wrapper.createDiv({ cls: "time-list-section time-list-tasks-section" });
+    this.renderCreateRow(section);
 
-    const tasks = sortTasks(this.getTodayTasks());
+    const date = this.getTaskDate();
+    const today = date === todayKey();
+    const tasks = sortTasks(this.state.tasks.filter((task) => task.date === date));
     if (tasks.length === 0) {
       section.createDiv({
         cls: "time-list-empty",
-        text: "今天还没有任务。",
+        text: today ? "今天还没有任务。" : "昨天还没有任务。",
       });
       return;
     }
@@ -726,10 +899,11 @@ class DailyTimeListPlugin extends Plugin {
       const actions = item.createDiv({ cls: "time-list-inline-actions time-list-task-actions" });
       if (status === "pending") {
         addIconButton(actions, "plus", "补时长", () => this.openAppendTimeModal(task.id));
-        addIconButton(actions, "timer", "番茄", () => this.startPomodoro(task.id), this.state.activePomodoro ? "is-disabled" : "");
+        addIconButton(actions, "timer", today ? "番茄" : "昨天的任务只能补时长", () => this.startPomodoro(task.id), !today || this.state.activePomodoro ? "is-disabled" : "");
         addIconButton(actions, "check", "结束", () => this.openFinishTaskModal(task.id), "mod-cta");
         addIconButton(actions, "x", "放弃", () => this.abandonTask(task.id));
       } else {
+        if (!today && status === "completed") addIconButton(actions, "plus", "补时长", () => this.openAppendTimeModal(task.id));
         addIconButton(actions, "undo-2", "恢复", () => this.reopenTask(task.id));
         addIconButton(actions, "trash-2", "删除", () => this.deleteTask(task.id));
       }
@@ -746,9 +920,16 @@ class DailyTimeListPlugin extends Plugin {
       .sort((a, b) => b.chartMinutes - a.chartMinutes);
     const totalCompleted = chartTasks.reduce((sum, task) => sum + task.chartMinutes, 0);
     const mode = this.settings.summaryChartMode === "bars" ? "bars" : "ring";
-    const controls = section.createDiv({ cls: "time-list-review-controls", attr: { role: "group", "aria-label": "学习图表样式" } });
+    const review = section.createDiv({ cls: "time-list-daily-review" });
+    const header = review.createDiv({ cls: "time-list-review-header" });
+    const dateBlock = header.createDiv();
+    dateBlock.createDiv({ cls: "time-list-review-eyebrow", text: "DAILY REVIEW / 每日总结" });
+    dateBlock.createEl("strong", { cls: "time-list-review-date", text: date.replaceAll("-", ".") });
+    const right = header.createDiv({ cls: "time-list-review-header-right" });
+    const controls = right.createDiv({ cls: "time-list-review-controls", attr: { role: "group", "aria-label": "学习图表样式" } });
     for (const [key, title] of [["ring", "环形图"], ["bars", "进度条"]]) {
-      const button = controls.createEl("button", { cls: mode === key ? "is-active" : "", text: title, attr: { type: "button", "aria-pressed": String(mode === key) } });
+      if(key==="bars")controls.createSpan({cls:"time-list-review-switch-divider",text:"/",attr:{"aria-hidden":"true"}});
+      const button = controls.createEl("button", { cls: mode === key ? "is-active" : "", text: title, attr: { type: "button", "aria-pressed": String(mode === key), "aria-label":title } });
       button.addEventListener("click", async () => {
         if (this.settings.summaryChartMode === key) return;
         const old = this.settings.summaryChartMode;
@@ -757,18 +938,12 @@ class DailyTimeListPlugin extends Plugin {
         try { await this.savePluginData(); } catch (error) { this.settings.summaryChartMode = old; this.render(); notice(error.message); }
       });
     }
-    const review = section.createDiv({ cls: "time-list-daily-review" });
-    const header = review.createDiv({ cls: "time-list-review-header" });
-    const dateBlock = header.createDiv();
-    dateBlock.createDiv({ cls: "time-list-review-eyebrow", text: "DAILY REVIEW / 每日总结" });
-    dateBlock.createEl("strong", { cls: "time-list-review-date", text: date.replaceAll("-", ".") });
-    header.createSpan({ cls: "time-list-review-weekday", text: "星期" + ["日", "一", "二", "三", "四", "五", "六"][parseDateKey(date).getDay()] });
+    right.createSpan({ cls: "time-list-review-weekday", text: "星期" + ["日", "一", "二", "三", "四", "五", "六"][parseDateKey(date).getDay()] });
     this.renderSummaryChart(review, chartTasks, totalCompleted, mode);
     const life = this.getLifeRecord(date);
     this.renderSummaryExercise(review, life, this.summaryExercise?.date === date ? this.summaryExercise : null);
     this.renderSummaryMeals(review, life);
-    // Expense recorder is not connected yet; unknown is not a false zero.
-    this.renderSummaryExpense(review, null);
+    this.renderSummaryExpense(review, this.getDailyExpenseTotal(date), this.expenseSnapshots?.get(date)?.error || this.fileReadError);
   }
 
   renderReviewHeader(parent, title, icon) {
@@ -780,12 +955,17 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   renderSummaryExercise(parent, life, snapshot) {
-    if (snapshot?.error) return;
+    if (snapshot?.error) {
+      const warning=parent.createDiv({cls:"time-list-review-section time-list-review-exercise"});
+      this.renderReviewHeader(warning,"运动","dumbbell");
+      warning.createDiv({cls:"time-list-review-empty",text:"记录读取失败"});
+      return;
+    }
     const records = snapshot?.records || [];
     const rows = records.length ? records : life.exercise.minutes > 0
       ? [{ project: life.exercise.type || "运动", minutes: life.exercise.minutes }] : [];
     const activity = snapshot?.activity || {};
-    if (!rows.length && activity.steps === undefined && activity.calories === undefined) return;
+    if (!rows.length && activity.steps === undefined && activity.calories === undefined && !snapshot?.activityError) return;
     const box = parent.createDiv({ cls: "time-list-review-section time-list-review-exercise" });
     const head = this.renderReviewHeader(box, "运动", "dumbbell");
     if (rows.length) {
@@ -798,17 +978,13 @@ class DailyTimeListPlugin extends Plugin {
       const row = box.createDiv({ cls: "time-list-review-exercise-row" });
       const copy = row.createDiv({ cls: "time-list-review-exercise-copy" });
       copy.createEl("strong", { text: record.project });
-      const details = [
-        ...(record.tags || []),
-        ...(record.segments || []).map((part) => [part.name, part.movement, part.sets === undefined ? "" : part.sets + "组", part.weight === undefined ? "" : part.weight + "kg", part.reps === undefined ? "" : part.reps + "次"].filter(Boolean).join(" ")),
-        ...(record.measurements || []).filter((item) => item.value !== undefined).map((item) => item.name + " " + item.value + (item.unit ? " " + item.unit : "")),
-        ...[["steps", "步数", "步"], ["distance", "距离", "km"], ["calories", "活动热量", "kcal"]].filter(([key]) => record.metrics?.[key] !== undefined).map(([key, title, unit]) => title + " " + record.metrics[key] + " " + unit),
-      ];
-      if (details.length) copy.createDiv({ cls: "time-list-review-exercise-detail", text: details.join(" · ") });
+      const details = exerciseModel.detailLines(record);
+      if (details.length) copy.createDiv({ cls: "time-list-review-exercise-detail", text: details.join("；") });
       row.createSpan({ cls: "time-list-review-row-value", text: formatMinutes(record.minutes) });
     }
     const daily = [activity.steps === undefined ? "" : "全天步数 " + activity.steps + " 步", activity.calories === undefined ? "" : "全天活动热量 " + activity.calories + " kcal"].filter(Boolean);
     if (daily.length) box.createDiv({ cls: "time-list-review-exercise-detail time-list-review-activity", text: daily.join(" · ") });
+    if(snapshot?.activityError)box.createDiv({cls:"time-list-review-empty",text:"全天活动读取失败"});
   }
 
   renderSummaryMeals(parent, life) {
@@ -822,19 +998,25 @@ class DailyTimeListPlugin extends Plugin {
       row.createSpan({ cls: "time-list-review-muted", text: label });
       row.createSpan({ text: lifeMealSourceText(meal.source) });
       row.createSpan({ cls: "time-list-review-meal-quality", text: lifeMealQualityText(meal.quality) });
-      row.createSpan({ cls: "time-list-review-row-value", text: meal.calories !== undefined ? meal.calories + " kcal" : "" });
+      row.createSpan({ cls: "time-list-review-row-value", text: meal.calories !== undefined ? meal.calories + " kcal" : meal.source === "skip" ? "" : "—", attr: { title: meal.calories === undefined ? "热量未记录" : "已记录热量" } });
     }
   }
 
-  renderSummaryExpense(parent, total) {
+  renderSummaryExpense(parent, total, error = "") {
     const box = parent.createDiv({ cls: "time-list-review-section time-list-review-expense" });
     const head = this.renderReviewHeader(box, "今日消费", "wallet");
-    head.createEl("strong", { cls: "time-list-review-total", text: typeof total === "number" && Number.isFinite(total) && total >= 0 ? "¥" + total.toFixed(2) : "—", attr: { title: total == null ? "消费记录尚未接入" : "今日消费合计" } });
+    head.createEl("strong", { cls: "time-list-review-total", text: error ? "读取失败" : typeof total === "number" && Number.isFinite(total) && total >= 0 ? "¥" + total.toFixed(2) : "—", attr: { title: error ? "消费记录无法读取" : total == null ? "当天尚无消费记录" : "今日消费合计" } });
   }
 
   renderCalendar(wrapper) {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-calendar-section" });
-    this.ensureCalendarDataForCurrentView();
+    const metric = this.getCalendarMetric();
+    const tabs = section.createDiv({ cls: "time-list-calendar-metric-tabs", attr: { role: "group", "aria-label": "月历类型" } });
+    for (const [key, label] of [["study", "学习"], ["exercise", "运动"], ["expenses", "消费"]]) {
+      const button = tabs.createEl("button", { text: label, cls: metric === key ? "is-active" : "", attr: { type: "button", "aria-pressed": String(metric === key) } });
+      button.addEventListener("click", () => { if (this.getCalendarMetric() === key) return; this.calendarMetric = key; this.render(); });
+    }
+    if (metric === "study") this.ensureCalendarDataForCurrentView();
     this.renderSummaryCalendar(section);
   }
 
@@ -1163,13 +1345,14 @@ class DailyTimeListPlugin extends Plugin {
     const lifeKey = this.diaryDraftKey(date);
     const getRecord = () => this.lifeDrafts.get(lifeKey) || this.getLifeRecord(date);
     const section = parent.createDiv({ cls: "time-list-life-section time-list-meals-section" });
-    const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
-    const head = this.renderLifeEntryHeader(checkin, date, null, (value) => {
+    const dateHeader = recordDate.render(section, date, "饮食", (value) => {
       if (!isValidLifeDate(value) || value > todayKey()) return false;
       this.mealDate = value === todayKey() ? "" : value;
       this.render();
       return true;
-    }, "饮食");
+    }, addIconButton);
+    const head = dateHeader.createDiv({ cls: "time-list-meal-date-status" });
+    const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
     const status = head.createSpan({ cls: "time-list-meal-status", attr: { role: "status", "aria-live": "polite" } });
     const retry = head.createEl("button", { text: "重试", cls: "time-list-meal-retry", attr: { type: "button", "aria-label": "重试保存饮食" } });
     retry.addEventListener("click", () => {
@@ -1686,7 +1869,7 @@ class DailyTimeListPlugin extends Plugin {
   renderSummaryChart(parent, chartTasks, totalCompleted, mode = "ring") {
     const card = parent.createDiv({ cls: "time-list-review-section time-list-review-study" });
     const head = this.renderReviewHeader(card, "学习", "book-open");
-    if (mode === "bars") head.createEl("strong", { cls: "time-list-review-total", text: formatCompactMinutes(totalCompleted) });
+    if (mode === "bars" && chartTasks.length) head.createEl("strong", { cls: "time-list-review-total", text: formatCompactMinutes(totalCompleted) });
     if (!chartTasks.length) {
       card.createDiv({ cls: "time-list-review-empty", text: "暂无完成时长" });
       return;
@@ -1711,9 +1894,14 @@ class DailyTimeListPlugin extends Plugin {
     });
   }
 
+  getCalendarMetric() {
+    return ["exercise", "expenses"].includes(this.calendarMetric) ? this.calendarMetric : "study";
+  }
+
   renderSummaryCalendar(parent) {
+    const metric = this.getCalendarMetric();
     const card = parent.createDiv({ cls: "time-list-summary-card time-list-calendar-card" });
-    const isTimelineView = this.calendarPanelMode === "timeline";
+    const isTimelineView = metric === "study" && this.calendarPanelMode === "timeline";
     const toolbar = card.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar" });
     const left = toolbar.createDiv({ cls: "time-list-inline-actions" });
     addIconButton(left, "chevron-left", isTimelineView ? "前一天" : "上个月", () => {
@@ -1732,7 +1920,7 @@ class DailyTimeListPlugin extends Plugin {
       text: isTimelineView ? formatCalendarDetailTitle(this.summaryFocusDate) : formatMonthTitle(this.summaryMonth),
     });
     const right = toolbar.createDiv({ cls: "time-list-inline-actions" });
-    addIconButton(
+    if (metric === "study") addIconButton(
       right,
       isTimelineView ? "calendar" : "history",
       isTimelineView ? "切换到日历" : "切换到时间线",
@@ -1762,13 +1950,19 @@ class DailyTimeListPlugin extends Plugin {
       return;
     }
 
+    if (metric !== "study") {
+      this.renderRecordMonth(card, metric);
+      return;
+    }
+
     const weekHead = card.createDiv({ cls: "time-list-calendar-weekhead" });
     WEEKDAY_SHORT.forEach((day) => {
       weekHead.createDiv({ cls: "time-list-calendar-weekday", text: day });
     });
 
     const grid = card.createDiv({ cls: "time-list-calendar-grid" });
-    const dates = getMonthGridDates(this.summaryMonth);
+    const dates = getDatesInMonth(this.summaryMonth);
+    renderMonthLeadingBlanks(grid,dates);
     const summaries = summarizeTasksByDate(this.getCalendarTasksForDates(dates));
     const maxMinutes = Math.max(0, ...dates.map((date) => summaries.get(date)?.trackedMinutes || 0));
 
@@ -1777,7 +1971,6 @@ class DailyTimeListPlugin extends Plugin {
       const cell = grid.createDiv({
         cls: [
           "time-list-calendar-cell",
-          date.slice(0, 7) !== this.summaryMonth ? "is-outside" : "",
           date === todayKey() ? "is-today" : "",
           date === this.summaryFocusDate ? "is-selected" : "",
           summary.trackedMinutes > 0 ? `is-level-${calendarIntensity(summary.trackedMinutes, maxMinutes)}` : "",
@@ -1850,6 +2043,54 @@ class DailyTimeListPlugin extends Plugin {
     });
   }
 
+  getCalendarRecordDay(date, metric) {
+    if (metric === "expenses") {
+      const snapshot = this.expenseSnapshots?.get(date);
+      if (snapshot?.error) return { error: snapshot.error };
+      try {
+        return { amount: snapshot?.exists ? expenseModel.total(snapshot.records) : null };
+      } catch (error) { return { error: error.message }; }
+    }
+    const snapshot = this.exerciseSnapshots?.get(date);
+    if (snapshot?.error) return { error: snapshot.error };
+    const legacy = this.getLifeRecord(date).exercise;
+    const records = snapshot?.records?.length ? snapshot.records : legacy.minutes > 0 ? [{ project: legacy.type || "运动", minutes: legacy.minutes }] : [];
+    const projects = new Map();
+    for (const record of records) projects.set(record.project, (projects.get(record.project) || 0) + record.minutes);
+    return { minutes: Math.round(records.reduce((sum, record) => sum + record.minutes, 0) * 100) / 100, projects: [...projects].map(([name, minutes]) => ({ name, minutes })) };
+  }
+
+  renderRecordMonth(card, metric) {
+    const isExpense = metric === "expenses";
+    const dates = getDatesInMonth(this.summaryMonth);
+    const data = new Map(dates.map((date) => [date, this.getCalendarRecordDay(date, metric)]));
+    const currentDays = [...data.values()];
+    const errors = currentDays.filter((day) => day.error).length;
+    const valid = currentDays.filter((day) => !day.error && (isExpense ? day.amount !== null : day.minutes > 0));
+    const total = valid.reduce((sum, day) => sum + (isExpense ? day.amount : day.minutes), 0);
+    const money = (cents) => "¥" + expenseModel.formatCents(cents);
+    const amountInvalid = isExpense && !Number.isSafeInteger(total);
+    const header = card.createDiv({ cls: "time-list-record-month-total" });
+    header.createSpan({ text: isExpense ? "本月消费" : "本月运动" });
+    header.createEl("strong", { text: amountInvalid ? "金额过大" : valid.length ? (isExpense ? money(total) : formatCompactMinutes(Math.round(total * 100) / 100)) : "—" });
+    if (errors) header.createSpan({ cls: "time-list-record-month-warning", text: errors + "天记录无法读取，合计不完整" });
+    const weekHead = card.createDiv({ cls: "time-list-calendar-weekhead" });
+    WEEKDAY_SHORT.forEach((day) => weekHead.createDiv({ cls: "time-list-calendar-weekday", text: day }));
+    const grid = card.createDiv({ cls: "time-list-calendar-grid time-list-record-month-grid " + (isExpense ? "is-expense" : "is-exercise") });
+    renderMonthLeadingBlanks(grid,dates);
+    for (const date of dates) {
+      const day = data.get(date);
+      const value = day.error ? "读取失败" : isExpense ? (day.amount === null ? "" : money(day.amount)) : day.minutes > 0 ? formatCompactMinutes(day.minutes) : "";
+      const projects = day.projects || [];
+      const description = day.error || [value || "无记录", ...projects.map((project) => project.name + " " + formatCompactMinutes(project.minutes))].join(" · ");
+      const cell = grid.createDiv({ cls: ["time-list-calendar-cell", "time-list-record-month-cell", date === todayKey() ? "is-today" : ""].filter(Boolean).join(" "), attr: { title: date + " · " + description, "aria-label": date + " " + description, "data-date": date } });
+      cell.createDiv({ cls: "time-list-calendar-date", text: String(Number(date.slice(8))) });
+      if (value) cell.createDiv({ cls: "time-list-record-month-value" + (day.error ? " is-error" : ""), text: value });
+      for (const project of projects) {
+        cell.createDiv({ cls: "time-list-calendar-project-tag", text: project.name, attr: { style: "--project-color:" + exerciseModel.projectColor(project.name), title: project.name + " · " + formatCompactMinutes(project.minutes) } });
+      }
+    }
+  }
   renderSummaryTimeline(parent, focusDate, options = {}) {
     const card = options.embedded
       ? parent.createDiv({ cls: "time-list-calendar-detail time-list-calendar-detail--embedded" })
@@ -1904,7 +2145,7 @@ class DailyTimeListPlugin extends Plugin {
   ensureCalendarDataForCurrentView() {
     const dates = this.calendarPanelMode === "timeline"
       ? [this.summaryFocusDate]
-      : getMonthGridDates(this.summaryMonth);
+      : getDatesInMonth(this.summaryMonth);
     void this.ensureCalendarDatesLoaded(dates);
   }
 
@@ -2004,12 +2245,23 @@ class DailyTimeListPlugin extends Plugin {
     this.app.setting.openTabById(this.manifest.id);
   }
 
-  openCreateTaskModal() {
+  getTaskDate() {
+    return this.taskDate === shiftDateKey(todayKey(), -1) ? this.taskDate : todayKey();
+  }
+
+  selectTaskDate(date) {
+    if (date !== todayKey() && date !== shiftDateKey(todayKey(), -1)) return false;
+    this.taskDate = date === todayKey() ? "" : date;
+    this.render();
+    return true;
+  }
+
+  openCreateTaskModal(date = this.getTaskDate()) {
     new TaskTextModal(
       this.app,
-      "新建任务",
+      date === todayKey() ? "新建任务" : "补记任务 · " + date,
       "一行一个任务名",
-      async (value) => this.addTasks(value)
+      async (value) => this.addTasks(value, date)
     ).open();
   }
 
@@ -2041,14 +2293,14 @@ class DailyTimeListPlugin extends Plugin {
     return this.state.tasks.find((task) => task.id === taskId);
   }
 
-  async addTasks(rawText) {
+  async addTasks(rawText, date = this.getTaskDate()) {
     const titles = parseTaskTitles(rawText);
     if (!titles.length) { notice("先写任务名称，一行一个。"); return; }
-    const date = todayKey();
+    if (date !== todayKey() && date !== shiftDateKey(todayKey(), -1)) { notice("只能创建今天或昨天的任务。"); return; }
     try {
       const tasks = titles.map((title) => normalizeTask({ title, date }));
       const count = await this.addTaskRecordsToFile(date, tasks);
-      notice(count ? `已创建 ${count} 个任务并写入日记` : "今天已经有同名任务了。");
+      notice(count ? `已创建 ${count} 个任务并写入日记` : "当天已经有同名任务了。");
     } catch (error) {
       notice(`创建失败，任务尚未保存：${error.message}`);
     }
@@ -2069,7 +2321,7 @@ class DailyTimeListPlugin extends Plugin {
     const minutes = clampMinutes(payload.minutes);
     if (minutes <= 0) { notice("追加时长需要大于 0 分钟。"); return; }
     return this.runTaskAction(taskId, (task) => {
-      task.manualEntries.push({ id: createId(), minutes, recordedAt: new Date().toISOString(), note: String(payload.note || "").trim() });
+      task.manualEntries.push({ id: createId(), minutes, recordedAt: task.date === todayKey() ? new Date().toISOString() : "", note: String(payload.note || "").trim() });
       if (task.status === "completed") task.actualMinutes = getTaskRecordedMinutes(task);
     }, `已追加 ${formatMinutes(minutes)}`);
   }
@@ -2084,7 +2336,7 @@ class DailyTimeListPlugin extends Plugin {
       if (minutes <= 0) throw new Error("先追加一些时长，再结束任务。");
       task.status = "completed";
       task.actualMinutes = minutes;
-      task.completedAt = new Date().toISOString();
+      task.completedAt = task.date === todayKey() ? new Date().toISOString() : "";
       task.abandonedAt = "";
       task.summary = String(payload.summary || "").trim();
     }, "任务已结束并保存到日记。");
@@ -2106,7 +2358,7 @@ class DailyTimeListPlugin extends Plugin {
       task.status = "abandoned";
       task.actualMinutes = 0;
       task.completedAt = "";
-      task.abandonedAt = new Date().toISOString();
+      task.abandonedAt = task.date === todayKey() ? new Date().toISOString() : "";
     });
   }
 
@@ -2117,6 +2369,7 @@ class DailyTimeListPlugin extends Plugin {
   async startPomodoro(taskId) {
     if (this.state.activePomodoro) { notice("已经有一个进行中的番茄。"); return false; }
     return this.runTaskAction(taskId, (task, runtime) => {
+      if (task.date !== todayKey()) throw new Error("昨天的任务请使用补时长。");
       if (task.status !== "pending") throw new Error("文件中的任务已结束，请刷新列表。");
       if (runtime.activePomodoro) throw new Error("日记中已有进行中的番茄，请刷新列表。");
       runtime.activePomodoro = { id: createId(), taskId: task.id, startedAt: Date.now(), pausedAt: null, pausedMs: 0, isPaused: false };
@@ -2184,6 +2437,7 @@ class DailyTimeListPlugin extends Plugin {
         if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
       }
       this.render();
+      if (!silent || this.expenseConfigNeedsGeneration) await this.generateRecurringExpenses();
       if (!silent) notice("已从笔记文件刷新全部记录。");
     } catch (error) {
       this.render();
@@ -2194,13 +2448,14 @@ class DailyTimeListPlugin extends Plugin {
   async importHabitTasks(options = {}) {
     const silent = typeof options === "boolean" ? options : Boolean(options.silent);
     const includeDismissed = typeof options === "boolean" ? false : Boolean(options.includeDismissed);
+    const date = typeof options === "object" && options.date ? options.date : todayKey();
+    if (date !== todayKey() && date !== shiftDateKey(todayKey(), -1)) return 0;
     try {
       const habitPath = normalizeFileInput(this.settings.habitFile);
       if (!habitPath) return 0;
       const file = this.app.vault.getAbstractFileByPath(habitPath);
       if (!file) throw new Error("没有找到习惯文件。");
       const titles = parseHabitTitles(await this.app.vault.read(file));
-      const date = todayKey();
       const tasks = titles.map((title) => normalizeTask({ title, date, source: "habit", sourceFile: habitPath }));
       const count = await this.addTaskRecordsToFile(date, tasks, includeDismissed);
       if (!silent) notice(count ? `已导入 ${count} 个习惯任务并写入日记` : "没有需要导入的习惯任务。");
@@ -2358,13 +2613,13 @@ function parseDailyNoteTasks(markdown, date) {
       nextIndex += 1;
     }
     const metadata = parseTaskMetadata(lines[index]);
-    const exactDetails = Array.isArray(metadata?.detailDisplay)
-      && JSON.stringify(metadata.detailDisplay) === JSON.stringify(lines.slice(index + 1, nextIndex));
+    const expectedDetails = metadata?.v === 2 ? renderTaskDetailLines(metadata) : Array.isArray(metadata?.detailDisplay) ? metadata.detailDisplay : null;
+    const exactDetails = expectedDetails !== null && JSON.stringify(expectedDetails) === JSON.stringify(lines.slice(index + 1, nextIndex));
     // Exact timestamps/IDs live in the file; visible edits or deletion override old metadata.
     if (exactDetails) {
       record.pomodoros = normalizePomodoros(metadata.pomodoros);
       record.manualEntries = normalizeManualEntries(metadata.manualEntries);
-    } else if (Array.isArray(metadata?.detailDisplay) || nextIndex > index + 1) {
+    } else if (expectedDetails !== null || nextIndex > index + 1) {
       record.pomodoros = normalizePomodoros(detailPomodoros);
       record.manualEntries = normalizeManualEntries(detailManualEntries);
     }
@@ -2399,8 +2654,9 @@ function parseDailyNoteTaskLine(line, date) {
   const visible = stripTaskMetadata(line);
   const visiblePomodoroMinutes = parseVisiblePomodoroMinutes(visible);
   const visibleManualMinutes = parseVisibleManualMinutes(visible);
-  const visiblePomodoros = Array.isArray(metadata?.detailDisplay) ? [] : normalizePomodoros(metadata?.pomodoros);
-  const visibleManualEntries = Array.isArray(metadata?.detailDisplay) ? [] : normalizeManualEntries(metadata?.manualEntries);
+  const detailsAuthoritative = metadata?.v === 2 || Array.isArray(metadata?.detailDisplay);
+  const visiblePomodoros = detailsAuthoritative ? [] : normalizePomodoros(metadata?.pomodoros);
+  const visibleManualEntries = detailsAuthoritative ? [] : normalizeManualEntries(metadata?.manualEntries);
   const fallbackTimestamp = new Date(`${normalizedDate}T12:00:00`).toISOString();
   const visibleSummary = parseVisibleSummary(visible);
   const summary = metadata?.summary && visibleSummary === String(metadata.summary).replace(/\s+/g, " ").trim()
@@ -2458,7 +2714,12 @@ function renderDailyNoteLine(task) {
   }
 
   const visible = parts.join(" ").trim();
-  const metadata = { ...normalizeTask(task), detailDisplay: renderTaskDetailLines(task) };
+  const normalized = normalizeTask(task);
+  const metadata = { v: 2, uid: normalized.uid, createdAt: normalized.createdAt };
+  for (const key of ["source", "sourceFile", "completedAt", "abandonedAt"]) if (normalized[key]) metadata[key] = normalized[key];
+  if (normalized.summary && normalized.summary !== normalized.summary.replace(/\s+/g, " ").trim()) metadata.summary = normalized.summary;
+  if (normalized.pomodoros.length) metadata.pomodoros = normalized.pomodoros;
+  if (normalized.manualEntries.length) metadata.manualEntries = normalized.manualEntries;
   return `${visible} <!-- time-list:${encodeNoteMetadata(metadata)} -->`;
 }
 
@@ -2532,27 +2793,339 @@ function getTaskMetadataEditorRanges(markdown) {
     }
     offset += line.length + 1;
   });
-  return [...ranges, ...exerciseModel.metadataRanges(String(markdown)), ...exerciseActivity.metadataRanges(String(markdown))].sort((a, b) => a.from - b.from);
+  const known = [...ranges, ...exerciseModel.metadataRanges(String(markdown)), ...exerciseActivity.metadataRanges(String(markdown)), ...expenseModel.metadataRanges(String(markdown))];
+  // Well-formed structural markers must stay hidden even during incomplete edits.
+  let position = 0;
+  const unmasked = maskNonTaskLines(lines);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let validHidden = /^\s*<!-- (?:time-list:(?:start|end)|daily-life-log:(?:exercise|activity|expenses):(?:start|end)) -->\s*$/.test(line);
+    if (unmasked[i] && !validHidden) {
+      const exercise = /^\s*<!-- daily-life-log:exercise:data (.*?) -->\s*$/.exec(line);
+      const skipped = /^\s*<!-- daily-life-log:expenses:skipped (.*?) -->\s*$/.exec(line);
+      try {
+        if (exercise) { const data = JSON.parse(exercise[1]); validHidden = data.version === 2 && Array.isArray(data.records) && data.records.every(record => Boolean(exerciseModel.validateRecord(record))); }
+        if (skipped) { const data = JSON.parse(skipped[1]); validHidden = Array.isArray(data) && data.every(id => typeof id === "string" && expenseModel.isRecurring(id)); }
+      } catch { /* Damaged data remains visible for manual repair. */ }
+    }
+    if (unmasked[i] && validHidden) {
+      const candidate = { from: position, to: position + line.replace(/\r$/, "").length, block: true };
+      if (!known.some((range) => range.from < candidate.to && range.to > candidate.from)) known.push(candidate);
+    }
+    // Exact structural comments and expense IDs may be joined to visible
+    // text or one another during editing. Hide them independently of parsing.
+    if (unmasked[i] && !validHidden) {
+      const matches = [...line.matchAll(/<!-- (?:time-list:(?:start|end)|daily-life-log:(?:exercise|activity|expenses):(?:start|end)|daily-life-log:expense:id [A-Za-z0-9_-]+|daily-life-log:exercise:data [^\r\n]*?|daily-life-log:expenses:skipped [^\r\n]*?) -->/g)];
+      const valid=matches.filter(match=>{
+        try{
+          if(match[0].includes("exercise:data ")){const value=JSON.parse(match[0].slice("<!-- daily-life-log:exercise:data ".length,-4));return value.version===2&&Array.isArray(value.records)&&value.records.every(record=>Boolean(exerciseModel.validateRecord(record)));}
+          if(match[0].includes("expenses:skipped ")){const value=JSON.parse(match[0].slice("<!-- daily-life-log:expenses:skipped ".length,-4));return Array.isArray(value)&&value.every(id=>typeof id==="string"&&expenseModel.isRecurring(id));}
+          return true;
+        }catch{return false;}
+      });
+      const invisibleLine=valid.length&&valid.reduceRight((value,match)=>value.slice(0,match.index)+value.slice(match.index+match[0].length),line).trim().replace(/^>\s*/,"")==="";
+      const candidates=invisibleLine?[{from:position,to:position+line.replace(/\r$/,"").length,block:true}]:valid.map(match=>({from:position+match.index,to:position+match.index+match[0].length}));
+      for(const candidate of candidates){
+        if(!known.some(range=>range.from<candidate.to&&range.to>candidate.from))known.push(candidate);
+        else if(invisibleLine){const overlaps=known.filter(range=>range.from>=candidate.from&&range.to<=candidate.to);if(overlaps.length&&!known.some(range=>range.from<candidate.to&&range.to>candidate.from&&!overlaps.includes(range))){for(const range of overlaps)known.splice(known.indexOf(range),1);known.push(candidate);}}
+      }
+    }
+    position += line.length + 1;
+  }
+  return known.sort((a, b) => a.from - b.from);
 }
 
-function createTaskMetadataEditorExtension() {
+// Strip exactly the hidden ranges from a copied selection, not the document.
+// Only spaces between adjacent plugin-generated callouts are layout gaps.
+// Ordinary note prose, code fences and blank lines inside a record stay editable.
+function getRecordCalloutGaps(markdown, hidden = getTaskMetadataEditorRanges(markdown)) {
+  const lines = String(markdown).split("\n");
+  const eligible = maskNonTaskLines(lines);
+  const offsets = []; let at = 0;
+  for (const line of lines) { offsets.push(at); at += line.length + 1; }
+  const header = /^> \[!time-list-(?:life|exercise|expenses)\] (?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?\s*$/;
+  const headings = eligible.flatMap((line, i) => header.test(line) ? [i] : []);
+  const gaps = [];
+  for (let n = 1; n < headings.length; n++) {
+    const before = headings[n-1], next = headings[n];
+    let last = before;
+    while (last+1 < next && /^>/.test(eligible[last+1]) && !/^>\s*\[!/.test(eligible[last+1])) last++;
+    const first = last+1;
+    const markerLines = []; let safe = true;
+    for (let i = first; i < next; i++) {
+      if (!lines[i].trim()) continue;
+      const from = offsets[i], to = from + lines[i].replace(/\r$/, "").length;
+      if (eligible[i] && /^\s*<!--/.test(lines[i]) && hidden.some((range) => range.from <= from && range.to >= to)) markerLines.push(i);
+      else { safe = false; break; }
+    }
+    if (safe) gaps.push({ first, next, markerLines, from: offsets[first], to: offsets[next] - 1 });
+  }
+  return gaps;
+}
+
+function normalizeRecordCalloutSpacing(markdown) {
+  const text = String(markdown);
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  const gaps = getRecordCalloutGaps(text);
+  for (const gap of gaps.reverse()) {
+    const markers = gap.markerLines.map(i => lines[i]);
+    // Keep blank Markdown boundaries on both sides of invisible HTML comments.
+    // Otherwise Obsidian can treat the next callout as a lazy continuation.
+    const replacement = markers.length ? ["", ...markers, ""] : [""];
+    lines.splice(gap.first, gap.next-gap.first, ...replacement);
+  }
+  return lines.join(newline);
+}
+
+function missingRecordSeparators(markdown){
+  const lines=String(markdown).split("\n"),offsets=[];let pos=0;
+  for(const line of lines){offsets.push(pos);pos+=line.length+1;}
+  const inserts=new Set();
+  for(const gap of getRecordCalloutGaps(markdown)){
+    if(gap.first===gap.next){inserts.add(offsets[gap.next]);continue;}
+    if(lines[gap.first].trim())inserts.add(offsets[gap.first]);
+    if(lines[gap.next-1].trim())inserts.add(offsets[gap.next]);
+  }
+  // A terminal footer also needs a blank before the invisible comment.
+  // Without it Obsidian treats metadata as a lazy quote continuation,
+  // drawing an extra quote line under the last editable card.
+  const hidden=getTaskMetadataEditorRanges(markdown);
+  for(const footer of recordFooterRanges(markdown,hidden)){
+    if(footer.first===footer.marker)inserts.add(offsets[footer.marker]);
+  }
+  return [...inserts].sort((a,b)=>a-b).map(from=>({from,insert:"\n"}));
+}
+// Only recognize a validated, managed footer directly after a record.
+function recordFooterRanges(markdown,hidden=getTaskMetadataEditorRanges(markdown)){
+  const lines=String(markdown).split("\n"),offsets=[];let pos=0;
+  for(const line of lines){offsets.push(pos);pos+=line.length+1;}
+  const eligible=maskNonTaskLines(lines),result=[];
+  const header=/^> \[!time-list-(?:life|exercise|expenses)\] (?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?\s*$/;
+  const isFooter=i=>/^\s*<!-- (?:daily-life-log:(?:exercise:(?:data |end)|activity:end|expenses:(?:end|skipped ))|time-list:end)/.test(eligible[i]||"")&&hidden.some(r=>r.from<=offsets[i]&&r.to>=offsets[i]+lines[i].replace(/\r$/,"").length);
+  for(let i=0;i<lines.length;i++){
+    if(!header.test(eligible[i]))continue;
+    let first=i+1;
+    while(first<lines.length&&/^>/.test(eligible[first])&&!/^>\s*\[!/.test(eligible[first]))first++;
+    let marker=first;
+    while(marker<lines.length&&!lines[marker].trim())marker++;
+    if(!isFooter(marker))continue;
+    let end=marker+1;
+    while(end<lines.length&&isFooter(end))end++;
+    result.push({first,marker,from:offsets[first],to:offsets[end-1]+lines[end-1].length});
+  }
+  return result;
+}
+function getRecordEditorRanges(markdown) {
+  const hidden = getTaskMetadataEditorRanges(markdown);
+  const gaps = getRecordCalloutGaps(markdown, hidden).filter(gap => gap.to > gap.from);
+  for(const footer of recordFooterRanges(markdown,hidden)){
+    if(!gaps.some(gap=>gap.from<=footer.from&&gap.to>=footer.to))gaps.push(footer);
+  }
+  // Rendering is separate from clipboard ranges: the copied note retains
+  // its Markdown separators. Never merge into the visible callout header.
+  const view = hidden.filter(range => !gaps.some(gap => gap.from <= range.from && gap.to >= range.to));
+  for (const gap of gaps) {
+    if (!view.some(range => range.from < gap.to && range.to > gap.from)) view.push({ from: gap.from, to: gap.to, block: true });
+  }
+  return view.sort((a,b) => a.from-b.from);
+}
+function copyVisibleRecordText(text, state) {
+  const source = state.doc.toString();
+  const hidden = getTaskMetadataEditorRanges(source);
+  if (!hidden.length) return text;
+  let selections = state.selection.ranges.filter((range) => !range.empty).map((range) => ({ from: range.from, to: range.to }));
+  if (!selections.length) {
+    const seen = new Set();
+    selections = state.selection.ranges.flatMap((range) => {
+      const line = state.doc.lineAt(range.from);
+      if (seen.has(line.number)) return []; seen.add(line.number);
+      return [{ from: line.from, to: line.to }];
+    });
+  }
+  if (selections.map((range) => state.sliceDoc(range.from, range.to)).join(state.lineBreak) !== text) return text;
+  return selections.map(({ from, to }) => {
+    let cleaned = source.slice(from, to);
+    for (const range of [...hidden].reverse()) {
+      let a = range.from, b = range.to;
+      // Remove the newline of a hidden-only line when it belongs to the selection.
+      const lineStart = a > 0 ? source.lastIndexOf("\n", a - 1) + 1 : 0;
+      const nextLine = source.indexOf("\n", b);
+      if (source.slice(lineStart, a).trim() === "" && source.slice(b, nextLine < 0 ? source.length : nextLine).trim() === "") {
+        a = lineStart; b = nextLine < 0 ? source.length : nextLine + 1;
+      }
+      const left = Math.max(from, a), right = Math.min(to, b);
+      if (left < right) cleaned = cleaned.slice(0, left - from) + cleaned.slice(right - from);
+    }
+    return cleaned.replace(/\n/g, state.lineBreak);
+  }).join(state.lineBreak);
+}
+function createTaskMetadataEditorExtension(inlineCards = false) {
+  const inlineEnabled = () => typeof inlineCards === "function" ? inlineCards() : inlineCards;
   // Obsidian provides these modules on both desktop and mobile.
-  const { StateField } = require("@codemirror/state");
-  const { Decoration, EditorView } = require("@codemirror/view");
+  const { StateField, EditorState, EditorSelection, Prec } = require("@codemirror/state");
+  const { Decoration, EditorView, WidgetType } = require("@codemirror/view");
   const isLivePreview = (state) => Boolean(state.field(editorLivePreviewField, false));
-  const build = (state) => isLivePreview(state)
-    ? Decoration.set(getTaskMetadataEditorRanges(state.doc.toString())
-      .map(({ from, to, block }) => Decoration.replace({ inclusive: false, block: Boolean(block) }).range(from, to)))
-    : Decoration.none;
+  const moving = new WeakSet();
+  const preserveMove = (view) => { const state = view.state; moving.add(state); Promise.resolve().then(() => moving.delete(state)); return false; };
+  const protectHiddenDelete = (tr) => {
+    if (!isLivePreview(tr.startState) || !tr.docChanged || !(tr.isUserEvent("delete.backward") || tr.isUserEvent("delete.forward")) || tr.startState.selection.ranges.length !== 1 || !tr.startState.selection.main.empty) return tr;
+    const changes=[];
+    tr.changes.iterChanges((from,to,_fromB,_toB,insert)=>changes.push({from,to,insert}));
+    if (changes.length!==1 || changes[0].insert.length) return tr;
+    const {from,to}=changes[0];
+    const source=tr.startState.doc.toString();
+    const ranges=getTaskMetadataEditorRanges(source).filter(range=>range.from<to&&range.to>from);
+    if(!ranges.length)return tr;
+    let visible=source.slice(from,to);
+    for(const range of [...ranges].reverse()){const a=Math.max(range.from,from),b=Math.min(range.to,to);visible=visible.slice(0,a-from)+visible.slice(b-from);}
+    if(visible.trim())return tr;
+    // A single Backspace/Delete should step across invisible bookkeeping,
+    // not delete it. Explicit selected deletion and source mode remain free.
+    const anchor=tr.isUserEvent("delete.backward")?Math.min(from,...ranges.map(r=>r.from)):Math.max(to,...ranges.map(r=>r.to));
+    return {selection:{anchor},scrollIntoView:true};
+  };
+  const repairSeparators = (tr) => {
+    if(!inlineEnabled()||!isLivePreview(tr.startState)||tr.startState.readOnly||!(tr.docChanged||tr.selection))return tr;
+    // Undo/redo must stay exactly reversible; the next ordinary click/edit
+    // can repair a separator again if needed.
+    if(tr.isUserEvent("undo")||tr.isUserEvent("redo"))return tr;
+    const next=tr.newDoc.toString(),changes=missingRecordSeparators(next);
+    return changes.length?[tr,{changes,sequential:true}]:tr;
+  };
+  class InlineListBullet extends WidgetType {
+    constructor(text){super();this.text=text;}
+    eq(other){return other.text===this.text;}
+    toDOM(view){const el=view.dom.ownerDocument.createElement("span");el.className="time-list-native-card-bullet";el.textContent=this.text;el.setAttribute("aria-hidden","true");return el;}
+    ignoreEvent(){return false;}
+  }
+  const atomic = (from,to,block=false,widget=undefined) => Decoration.replace({inclusive:false,block,widget,timeListAtomic:true}).range(from,to);
+  const layouts = new Map();
+  const findCards = (markdown) => inlineRecordEditor.cardsFor(markdown, getTaskMetadataEditorRanges(markdown), maskNonTaskLines);
+  const build = (state) => {
+    if(!isLivePreview(state)) return Decoration.none;
+    const markdown=state.doc.toString();
+    const ranges=getRecordEditorRanges(markdown);
+    const decorations=ranges.map(({from,to,block})=>atomic(from,to,Boolean(block)));
+    if(inlineEnabled()){
+      for(const card of findCards(markdown)){
+        // A native callout is rendered normally until the cursor enters it.
+        if(!state.selection.ranges.some(sel=>sel.from<=card.to&&sel.to>=card.from))continue;
+        const visible=card.rows.filter(row=>!row.hiddenOnly);
+        const measured=layouts.get(card.key);
+        const headerEnd=card.from+card.header.length;
+        const topStyle=measured ? "--time-list-row-left:"+measured.titleLeft+"px;--time-list-card-top:"+measured.top+"px;--time-list-card-bottom:"+measured.bottom+"px;--time-list-row-height:"+measured.lineHeight+"px" : "";
+        decorations.push(Decoration.line({attributes:{class:"time-list-native-card-line time-list-native-card-top"+(!visible.length?" time-list-native-card-bottom":""),style:topStyle,"data-time-list-row-from":String(card.from)}}).range(card.from));
+        const headerPrefix=/^> \[!time-list-(?:life|exercise|expenses)\] /.exec(card.header)?.[0];
+        if(headerPrefix)decorations.push(atomic(card.from,Math.min(headerEnd,card.from+headerPrefix.length)));
+        for(let i=0;i<visible.length;i++){
+          const row=visible[i],indent=(row.leading||"").match(/^\s*/)?.[0].length||0;
+          const rowLeft=measured?.rowLeft[i];
+          const rowStyle="--time-list-native-indent:"+Math.min(indent,12)/2+";"+(Number.isFinite(rowLeft)?"--time-list-row-left:"+Math.max(6,rowLeft-(row.leading?18:0))+"px;":"")+(measured?"--time-list-card-bottom:"+measured.bottom+"px;--time-list-row-height:"+measured.lineHeight+"px;":"");
+          decorations.push(Decoration.line({attributes:{class:"time-list-native-card-line"+(row.leading?" time-list-native-card-list":"")+(i===visible.length-1?" time-list-native-card-bottom":""),style:rowStyle,"data-time-list-row-from":String(row.from)}}).range(row.from));
+          const quoteEnd=row.from+(row.quote||"").length;
+          if(quoteEnd>row.from)decorations.push(atomic(row.from,quoteEnd));
+          if(row.leading){const marker=row.leading.trim();decorations.push(atomic(quoteEnd,quoteEnd+row.leading.length,false,new InlineListBullet(/^\d/.test(marker)?marker:"•")));}
+          const bodyStart=quoteEnd+(row.leading||"").length;
+          let pos=bodyStart;
+          for(const run of inlineRecordEditor.inlineRuns(row.body||"")){
+            const a=pos+run.before.length,b=a+run.text.length;
+            if(run.before&&run.after&&run.before!=="["){
+              decorations.push(atomic(pos,a));decorations.push(atomic(b,b+run.after.length));
+              const style=run.before==="**"?"bold":run.before==="*"?"italic":run.before==="~~"?"strike":"code";
+              if(b>a)decorations.push(Decoration.mark({class:"time-list-native-inline-"+style}).range(a,b));
+            }
+            pos=b+run.after.length;
+          }
+        }
+      }
+    }
+    return Decoration.set(decorations,true);
+  };
+  const handleNativeClick = (event,view) => {
+    if(!inlineEnabled()||!isLivePreview(view.state)||event.button!==0||event.shiftKey||event.ctrlKey||event.metaKey)return false;
+    const target=event.target, callout=target?.closest?.(".callout[data-callout]");
+    if(!callout||!["time-list-life","time-list-exercise","time-list-expenses"].includes(callout.getAttribute("data-callout")))return false;
+    if(target.closest("a,button,input,textarea,.edit-block-button"))return false;
+    const content=target.closest(".callout-content");if(!content)return false;
+    const cards=findCards(view.state.doc.toString());
+    const title=(callout.querySelector(".callout-title-inner")||callout.querySelector(".callout-title"))?.textContent?.trim();
+    let card=cards.find(item=>item.title===title);
+    if(!card){let pos;try{pos=view.posAtDOM(callout);}catch{}if(typeof pos==="number")card=cards.find(item=>pos>=item.from-1&&pos<=item.to+1);}
+    if(!card)return false;
+    const rows=card.rows.filter(row=>!row.hiddenOnly);if(!rows.length)return false;
+    const doc=view.dom.ownerDocument;
+    const walker=doc.createTreeWalker(content,4), nodes=[];let node,text="";
+    while((node=walker.nextNode())){
+      if(node.parentElement?.closest(".list-collapse-indicator,.collapse-indicator,.edit-block-button,[aria-hidden=\"true\"]"))continue;
+      nodes.push({node,start:text.length,end:text.length+node.nodeValue.length});text+=node.nodeValue;
+    }
+    const aligned=inlineRecordEditor.alignRenderedRows(rows,text);
+    const locate=(index)=>{const entry=nodes.find(item=>index>=item.start&&index<item.end);if(!entry)return null;const range=doc.createRange();const offset=index-entry.start;range.setStart(entry.node,offset);range.setEnd(entry.node,offset+1);return range.getBoundingClientRect();};
+    const box=callout.getBoundingClientRect();
+    const bounds=aligned.matches.map(match=>({...match,rect:locate(aligned.rendered.positions[match.start]),lastRect:locate(aligned.rendered.positions[match.end-1])}));
+    const titleEl=callout.querySelector(".callout-title-inner")||callout.querySelector(".callout-title");
+    const titleBox=titleEl?.getBoundingClientRect(), computed=doc.defaultView.getComputedStyle(callout);
+    const computedLineHeight=parseFloat(doc.defaultView.getComputedStyle(content).lineHeight);
+    const measured={titleLeft:Math.max(16,(titleBox?.left??box.left+40)-box.left),top:parseFloat(computed.paddingTop)||14,bottom:parseFloat(computed.paddingBottom)||14,lineHeight:Number.isFinite(computedLineHeight)?computedLineHeight:32,rowLeft:rows.map(row=>{const match=bounds.find(item=>item.row===row);return match?.rect?Math.max(8,match.rect.left-box.left):null;})};
+    layouts.set(card.key,measured);if(layouts.size>40)layouts.delete(layouts.keys().next().value);
+    const hit=inlineRecordEditor.nearestRenderedRow(bounds,event.clientY);
+    const offset=inlineRecordEditor.renderedOffset(hit,index=>locate(aligned.rendered.positions[index]),event.clientX,event.clientY);
+    const row=hit?.row||rows.find(item=>inlineRecordEditor.plainInline(item.body).trim()===target.textContent?.trim())||rows[0];
+    if(!row)return false;
+    event.preventDefault();event.stopPropagation();view.dispatch({selection:{anchor:inlineRecordEditor.rowPosition(row,offset)},scrollIntoView:false});view.focus();return true;
+  };
+  // In an already-editable card, use the actual DOM line as the source of
+  // truth. CodeMirror's height map can briefly lag the callout's reflow.
+  const nativePoint=(view,event)=>{
+    const doc=view.dom.ownerDocument;
+    const line=doc.elementFromPoint?.(event.clientX,event.clientY)?.closest?.(".cm-line[data-time-list-row-from]");
+    if(!line||!view.contentDOM.contains(line))return null;
+    const from=Number(line.getAttribute("data-time-list-row-from"));
+    if(!Number.isInteger(from)||from<0||from>view.state.doc.length)return null;
+    const card=findCards(view.state.doc.toString()).find(item=>from>=item.from&&from<=item.to);
+    if(!card)return null;
+    const row=card.rows.find(item=>item.from===from&&!item.hiddenOnly);
+    if(!row)return null;
+    const walker=doc.createTreeWalker(line,4),nodes=[];let node,text="";
+    while((node=walker.nextNode())){
+      if(node.parentElement?.closest('[aria-hidden="true"],.cm-widgetBuffer,.time-list-native-card-bullet'))continue;
+      nodes.push({node,start:text.length,end:text.length+node.nodeValue.length});text+=node.nodeValue;
+    }
+    const aligned=inlineRecordEditor.alignRenderedRows([row],text),hit=aligned.matches[0];
+    if(!hit)return null;
+    const locate=index=>{
+      const raw=aligned.rendered.positions[index],entry=nodes.find(n=>raw>=n.start&&raw<n.end);
+      if(!entry)return null;
+      const r=doc.createRange();r.setStart(entry.node,raw-entry.start);r.setEnd(entry.node,raw-entry.start+1);return r.getBoundingClientRect();
+    };
+    return inlineRecordEditor.rowPosition(row,inlineRecordEditor.renderedOffset(hit,locate,event.clientX,event.clientY));
+  };
+  const nativeMouseSelection=(view,event)=>{
+    if(!inlineEnabled()||!isLivePreview(view.state)||event.button!==0||event.detail>1||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return null;
+    let anchor=nativePoint(view,event);if(anchor===null)return null;
+    // Keep CodeMirror's normal selection/drag lifecycle; only correct the
+    // measured position for our own editable lines.
+    return {
+      update(update){if(update.docChanged)anchor=update.changes.mapPos(anchor);},
+      get(e){const head=nativePoint(view,e)??view.posAtCoords({x:e.clientX,y:e.clientY},false)??anchor;return EditorSelection.single(anchor,head);}
+    };
+  };
   return StateField.define({
     create: build,
     update(value, transaction) {
-      return transaction.docChanged || isLivePreview(transaction.startState) !== isLivePreview(transaction.state)
+      return transaction.docChanged || transaction.reconfigured || (inlineEnabled() && !transaction.startState.selection.eq(transaction.state.selection)) || isLivePreview(transaction.startState) !== isLivePreview(transaction.state)
         ? build(transaction.state) : value;
     },
     provide: (field) => [
-      EditorView.decorations.from(field),
-      EditorView.atomicRanges.of((view) => view.state.field(field)),
+      inlineCards ? Prec.highest(EditorView.decorations.from(field)) : EditorView.decorations.from(field),
+      EditorView.atomicRanges.of((view) => inlineEnabled() ? view.state.field(field).update({filter:(_from,_to,value)=>value.spec.timeListAtomic===true}) : view.state.field(field)),
+      Prec.highest(EditorView.domEventHandlers({mousedown:handleNativeClick})),
+      Prec.highest(EditorView.mouseSelectionStyle.of(nativeMouseSelection)),
+      EditorState.transactionFilter.of(protectHiddenDelete),
+      EditorState.transactionFilter.of(repairSeparators),
+      EditorView.domEventHandlers({ cut: (_event, view) => preserveMove(view), dragstart: (_event, view) => preserveMove(view) }),
+      EditorView.clipboardOutputFilter.of((text, state) => isLivePreview(state) && !moving.has(state) ? copyVisibleRecordText(text, state) : text),
     ],
   });
 }
@@ -3286,7 +3859,7 @@ function clampFocusDateToMonth(dateKey, month) {
   if (String(dateKey || "").slice(0, 7) === String(month || "")) {
     return dateKey;
   }
-  const dates = getMonthGridDates(month).filter((date) => date.slice(0, 7) === month);
+  const dates = getDatesInMonth(month);
   return dates.includes(todayKey()) && todayKey().slice(0, 7) === month
     ? todayKey()
     : (dates[0] || `${month}-01`);
@@ -3361,17 +3934,10 @@ function toDateKey(date) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
-function getMonthGridDates(value) {
-  const [year, month] = String(value || monthKey(todayKey())).split("-").map((item) => Number(item));
-  const firstDay = new Date(year, (month || 1) - 1, 1);
-  const firstWeekday = (firstDay.getDay() + 6) % 7;
-  const start = new Date(firstDay);
-  start.setDate(firstDay.getDate() - firstWeekday);
-  return Array.from({ length: 42 }, (_, index) => {
-    const current = new Date(start);
-    current.setDate(start.getDate() + index);
-    return toDateKey(current);
-  });
+function renderMonthLeadingBlanks(grid,dates) {
+  if(!dates.length)return;
+  const count=(parseDateKey(dates[0]).getDay()+6)%7;
+  for(let i=0;i<count;i++)grid.createDiv({cls:"time-list-calendar-leading-blank",attr:{"aria-hidden":"true"}});
 }
 
 function getDatesInMonth(value) {
@@ -4528,6 +5094,266 @@ module.exports = DailyTimeListPlugin;
 module.exports.default = DailyTimeListPlugin;
 
 // BEGIN GENERATED RECORDS PANEL
+const recordDate = (() => {
+"use strict";
+function localDate(now = new Date()) { return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0"); }
+function shift(date, offset) { const value = new Date(date + "T12:00:00"); value.setDate(value.getDate() + offset); return localDate(value); }
+function isValid(value, today) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value > today) return false;
+  const date = new Date(value + "T12:00:00");
+  return !Number.isNaN(date.getTime()) && localDate(date) === value;
+}
+function render(parent, date, kind, selectDate, iconButton) {
+  const today = localDate();
+  const header = parent.createDiv({ cls: "time-list-record-date" });
+  const nav = header.createDiv({ cls: "time-list-life-date-nav time-list-record-date-nav" });
+  const select = (value) => isValid(value, localDate()) && selectDate(value) !== false;
+  const arrow = (icon, title, onClick) => {
+    if (iconButton) return iconButton(nav, icon, title, onClick);
+    const button = nav.createEl("button", { text: icon === "chevron-left" ? "‹" : "›", cls: "time-list-icon-button", attr: { type: "button", "aria-label": title } });
+    button.addEventListener("click", onClick); return button;
+  };
+  arrow("chevron-left", "前一天" + kind, () => select(shift(date, -1)));
+  const input = nav.createEl("input", { attr: { type: "date", max: today, "aria-label": kind + "日期" } });
+  input.value = date;
+  input.addEventListener("change", () => { if (!select(input.value)) input.value = date; });
+  arrow("chevron-right", "后一天" + kind, () => select(shift(date, 1))).disabled = date >= today;
+  nav.createEl("button", { text: "昨天", attr: { type: "button", "aria-label": "补记昨天" } }).addEventListener("click", () => select(shift(localDate(), -1)));
+  nav.createEl("button", { text: "今天", attr: { type: "button", "aria-label": "回到今天" + kind } }).addEventListener("click", () => select(localDate()));
+  return header;
+}
+return { render };
+
+})();
+
+const inlineRecordEditor = (() => {
+"use strict";
+
+// Live-preview cards edit the Markdown document through CodeMirror transactions.
+// Hidden metadata stays on its original row, never in the editable DOM.
+function cardsFor(markdown, hidden, mask) {
+  const lines=String(markdown).split("\n"), eligible=mask(lines);
+  const offsets=[]; let pos=0;
+  for(const line of lines){offsets.push(pos);pos+=line.length+1;}
+  const cards=[], header=/^> \[!time-list-(life|exercise|expenses)\] ((?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?)\s*$/;
+  for(let i=0;i<lines.length;i++){
+    const match=header.exec(eligible[i]);
+    if(!match)continue;
+    let end=i+1;
+    while(end<lines.length && /^>/.test(lines[end]) && !/^>\s*\[!/.test(lines[end]))end++;
+    const rows=[];
+    for(let j=i+1;j<end;j++){
+      const raw=lines[j], from=offsets[j], to=from+raw.length;
+      const overlaps=hidden.filter(r=>r.from<to&&r.to>from).map(r=>({from:Math.max(from,r.from)-from,to:Math.min(to,r.to)-from}));
+      let clean=raw;
+      const comments=overlaps.map(r=>raw.slice(r.from,r.to));
+      for(const r of overlaps.reverse())clean=clean.slice(0,r.from)+clean.slice(r.to);
+      // A detached hidden-only line stays in the source, not the editable DOM.
+      if(!clean.replace(/^>\s*/,"").trim()&&comments.length){rows.push({raw,from,to,hiddenOnly:true});continue;}
+      const quote=/^> ?/.exec(clean)?.[0]||"> ";
+      const rest=clean.slice(quote.length), list=/^(\s*)([-+*]|\d+[.)])(?: |$)/.exec(rest);
+      const leading=list?list[0]:"";
+      rows.push({raw,from,to,quote,leading,body:rest.slice(leading.length),comments,hiddenOnly:false});
+    }
+    const start=offsets[i], stop=end<lines.length?offsets[end]-1:markdown.length;
+    const raw=markdown.slice(start,stop);
+    cards.push({key:match[1]+":"+match[2],kind:match[1],title:match[2],header:lines[i],from:start,to:stop,raw,rows});
+    i=end-1;
+  }
+  // A duplicate header is ambiguous. Keep the native source available rather
+  // than risking a write into the wrong card.
+  return cards.filter(card=>cards.filter(x=>x.key===card.key).length===1);
+}
+function updateRow(row, body){
+  if(row.body===body)return row;
+  const leading = row.leading || "";
+  const comments=(row.comments||[]).join("").trim();
+  const text=(row.quote||"> ")+leading+body+(comments?" "+comments:"");
+  return {...row,body,raw:text};
+}
+function newRow(row, body=""){
+  let leading=row?.leading||"";
+  leading=leading.replace(/^(\s*)(\d+)([.)]) /,(_,indent,num,punct)=>indent+(Number(num)+1)+punct+" ");
+  return {raw:"> "+leading+body,quote:"> ",leading,body,comments:[],hiddenOnly:false};
+}
+function serializeCard(card, rows){return [card.header,...rows.map(row=>row.raw)].join("\n");}
+
+function inlineRuns(source) {
+  const tokens=/(\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\x60([^\x60\n]+)\x60|\*([^*\n]+)\*|\[([^\]\n]+)\]\(([^)\n]+)\))/g;
+  let pos=0;const runs=[];
+  for(const m of String(source).matchAll(tokens)){
+    if(m.index>pos)runs.push({text:source.slice(pos,m.index),before:"",after:""});
+    const before=m[2]?"**":m[3]?"~~":m[4]?"\x60":m[5]?"*":"[";
+    runs.push({text:m[2]||m[3]||m[4]||m[5]||m[6],before,after:m[6]?"]("+m[7]+")":before});pos=m.index+m[0].length;
+  }
+  if(pos<source.length)runs.push({text:source.slice(pos),before:"",after:""});
+  return runs;
+}
+function plainInline(source){return inlineRuns(source).map(run=>run.text).join("");}
+function applyPlainEdit(source,next){
+  const runs=inlineRuns(source);const old=runs.map(r=>r.text).join("");
+  if(old===next)return source;
+  let from=0;while(from<old.length&&from<next.length&&old[from]===next[from])from++;
+  let tail=0;while(tail<old.length-from&&tail<next.length-from&&old[old.length-1-tail]===next[next.length-1-tail])tail++;
+  const end=old.length-tail,insert=next.slice(from,next.length-tail);
+  let offset=0,placed=false;const output=[];
+  const format=(run,text)=>text?run.before+text+run.after:"";
+  for(const run of runs){const a=offset,b=offset+run.text.length;offset=b;
+    if(!placed&&from>=a&&end<=b&&(from<b||b===old.length)){output.push(format(run,run.text.slice(0,from-a)+insert+run.text.slice(end-a)));placed=true;continue;}
+    if(b<=from||a>=end){if(!placed&&a>=end){output.push(insert);placed=true;}output.push(format(run,run.text));continue;}
+    if(a<from)output.push(format(run,run.text.slice(0,from-a)));
+    if(!placed){output.push(insert);placed=true;}
+    if(b>end)output.push(format(run,run.text.slice(end-a)));
+  }
+  if(!placed)output.push(insert);return output.join("");
+}
+// Calculate the source cursor position for a visible text offset.
+function rowPosition(row,offset){
+  const runs=inlineRuns(row.body||"");let pos=row.from+(row.quote||"").length+(row.leading||"").length;
+  let remaining=Math.max(0,offset||0);
+  for(const run of runs){if(remaining<=run.text.length)return pos+run.before.length+remaining;remaining-=run.text.length;pos+=run.before.length+run.text.length+run.after.length;}
+  return Math.min(row.to,pos);
+}
+function compactCharacters(value){
+  const text=String(value||"");const positions=[];let key="";
+  for(let i=0;i<text.length;i++){if(/\s/.test(text[i]))continue;key+=text[i];positions.push(i);}
+  return {key,positions};
+}
+// The DOM may concatenate paragraphs, nested lists and repeated titles.
+// Align rows in document order rather than guessing from event.target.
+function alignRenderedRows(rows, renderedText){
+  const rendered=compactCharacters(renderedText);let cursor=0;const matches=[];
+  for(const row of rows){
+    const plain=plainInline(row.body||"");const visible=compactCharacters(plain);
+    if(!visible.key)continue;
+    const index=rendered.key.indexOf(visible.key,cursor);
+    if(index<0)continue;
+    matches.push({row,plain,plainPositions:visible.positions,start:index,end:index+visible.key.length});cursor=index+visible.key.length;
+  }
+  return {rendered,matches};
+}
+// Decide the row by its actual painted text, not a browser caret that can
+// land on the preceding list item at nested-list or widget boundaries.
+function nearestRenderedRow(bounds,y){
+  const distance=item=>Math.max(item.rect.top-y,y-(item.lastRect||item.rect).bottom,0);
+  const center=item=>(item.rect.top+(item.lastRect||item.rect).bottom)/2;
+  return bounds.filter(item=>item.rect).sort((a,b)=>distance(a)-distance(b)||Math.abs(center(a)-y)-Math.abs(center(b)-y))[0];
+}
+function renderedOffset(hit,rectFor,x,y){
+  if(!hit)return 0;
+  const chars=[];
+  for(let i=hit.start;i<hit.end;i++){
+    const rect=rectFor(i);
+    if(rect&&rect.height>0)chars.push({i,rect});
+  }
+  if(!chars.length)return 0;
+  const distance=c=>Math.max(c.rect.top-y,y-c.rect.bottom,0);
+  const nearest=chars.reduce((a,b)=>distance(b)<distance(a)?b:a);
+  const line=chars.filter(c=>Math.abs((c.rect.top+c.rect.bottom)/2-(nearest.rect.top+nearest.rect.bottom)/2)<Math.max(2,nearest.rect.height/3));
+  for(const c of line){
+    const index=c.i-hit.start;
+    if(x<(c.rect.left+c.rect.right)/2)return hit.plainPositions[index];
+    if(x<c.rect.right)return Math.min(hit.plain.length,hit.plainPositions[index]+1);
+  }
+  return Math.min(hit.plain.length,hit.plainPositions[line[line.length-1].i-hit.start]+1);
+}
+return {cardsFor,updateRow,newRow,serializeCard,plainInline,applyPlainEdit,rowPosition,inlineRuns,compactCharacters,alignRenderedRows,nearestRenderedRow,renderedOffset};
+
+})();
+
+const visibleCallout = (() => {
+"use strict";
+// Recover an isolated, explicitly named record callout after ordinary Markdown
+// copying or removal of a hidden boundary. Never absorb unrelated prose.
+function locateVisible(markdown, header, start, end, footer, {legacy=false,standaloneFooter=false}={}) {
+  const lines = []; let offset = 0, fence = "", frontmatter = false;
+  for (const raw of String(markdown).split(/(?<=\n)/)) {
+    const text = raw.trim();
+    if (!lines.length && text === "---") frontmatter = true;
+    const marker = /^(\x60{3,}|~{3,})/.exec(text.replace(/^(?:>\s*)+/,""))?.[1];
+    const masked = frontmatter || Boolean(fence) || Boolean(marker);
+    lines.push({ text, start: offset, end: offset + raw.trimEnd().length, masked });
+    if (frontmatter) { if (lines.length > 1 && /^(---|\.\.\.)$/.test(text)) frontmatter = false; }
+    else if (marker) { if (!fence) fence = marker; else if (marker[0] === fence[0] && marker.length >= fence.length) fence = ""; }
+    offset += raw.length;
+  }
+  const indices = (test) => lines.flatMap((line,i)=>!line.masked&&test(line.text)?[i]:[]);
+  const headers=indices(t=>t===header),starts=indices(t=>t===start),ends=indices(t=>t===end);
+  const kind=start.match(/daily-life-log:([^:]+):start/)?.[1];
+  const prefix=kind==="exercise"?"<!-- daily-life-log:exercise:data":kind==="expenses"?"<!-- daily-life-log:expenses:skipped":"";
+  const footers=prefix?indices(t=>t.startsWith(prefix)):[];
+  const fail=()=>{throw new Error("记录区块重复或不完整，请核对日记");};
+  if(headers.length>1||starts.length>1||ends.length>1||footers.length>1)fail();
+  const result=(first,last,sawFooter)=>({start:lines[first].start,end:lines[last].end,missingStart:!starts.length,missingEnd:!ends.length,visibleOnly:!sawFooter});
+  if(!headers.length){
+    // Old bracketed v1 JSON and old tombstone-only blocks stay readable.
+    if(legacy&&starts.length===1&&ends.length===1&&starts[0]<ends[0])return {start:lines[starts[0]].start,end:lines[ends[0]].end};
+    if(standaloneFooter&&!starts.length&&!ends.length&&footers.length===1&&footer.test(lines[footers[0]].text))return {...result(footers[0],footers[0],true),orphanFooter:true};
+    if(starts.length||ends.length||footers.length)fail();
+    return null;
+  }
+  const i=headers[0];let first=i,last=i,sawFooter=false,blank=false;
+  if(starts.length){if(starts[0]>=i||lines.slice(starts[0]+1,i).some(l=>l.text))fail();first=starts[0];}
+  for(let j=i+1;j<lines.length;j++){
+    const line=lines[j];if(line.masked)break;
+    if(!line.text){blank=true;continue;}
+    if(line.text===end){last=j;break;}
+    // A normal Markdown blank line ends the callout. Only the record's own
+    // validated hidden footer/end may follow, never unrelated quoted prose.
+    if(!blank&&!sawFooter&&line.text.startsWith(">")&&!/^>\s*\[!/.test(line.text)){last=j;continue;}
+    if(!sawFooter&&footer&&footer.test(line.text)){last=j;sawFooter=true;continue;}
+    if(prefix&&line.text.startsWith(prefix))fail();
+    break;
+  }
+  if(ends.length&&ends[0]!==last)fail();
+  if(footers.length&&(!sawFooter||footers[0]<first||footers[0]>last))fail();
+  return result(first,last,sawFooter);
+}
+// Preserve every byte of unrelated content; add only Markdown separators
+// needed around a replacement now that hidden boundary lines are optional.
+function replaceBlock(markdown,range,block){
+  const nl=markdown.includes("\r\n")?"\r\n":"\n";
+  if(!range)return block?markdown+(!markdown||/\r?\n\r?\n$/.test(markdown)?"":markdown.endsWith("\n")?nl:nl+nl)+block+nl:markdown;
+  const before=markdown.slice(0,range.start),after=markdown.slice(range.end);
+  if(!block)return before+after;
+  return before+(before&&!/\r?\n\r?\n$/.test(before)?(before.endsWith("\n")?nl:nl+nl):"")+block+
+    (after&&!/^\r?\n\r?\n/.test(after)?(after.startsWith("\n")||after.startsWith("\r\n")?nl:nl+nl):"")+after;
+}
+// Repair only the exact plugin boundary tokens if Enter/Backspace moved
+// them onto a visible line. All visible text and IDs stay authoritative.
+function normalizeBoundaries(markdown, kind) {
+  const input=String(markdown), nl=input.includes("\r\n")?"\r\n":"\n";
+  const lines=input.split(/\r?\n/), out=[]; let fence="", frontmatter=lines[0]?.trim()==="---";
+  const token=new RegExp("<!-- daily-life-log:"+kind+":(?:start|end) -->"+(kind==="exercise"?"|<!-- daily-life-log:exercise:data [^\\r\\n]*? -->":kind==="expenses"?"|<!-- daily-life-log:expenses:skipped [^\\r\\n]*? -->":""),"g");
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i], trimmed=line.trim();
+    if(frontmatter){out.push(line);if(i>0&&/^(---|\.\.\.)$/.test(trimmed))frontmatter=false;continue;}
+    const match=/^(\x60{3,}|~{3,})/.exec(trimmed.replace(/^(?:>\s*)+/,""))?.[1];
+    if(fence||match){out.push(line);if(!fence)fence=match;else if(match?.[0]===fence[0]&&match.length>=fence.length)fence="";continue;}
+    const found=[...line.matchAll(token)];
+    if(!found.length){out.push(line);continue;}
+    let cursor=0;
+    for(const marker of found){
+      const visible=line.slice(cursor,marker.index);
+      if(visible.trim() && visible.trim()!==">") out.push(visible.trimEnd());
+      out.push(marker[0]);cursor=marker.index+marker[0].length;
+    }
+    const tail=line.slice(cursor); if(tail.trim())out.push(tail);
+  }
+  if(kind==="expenses"){
+    for(let i=1;i<out.length;i++){
+      const id=/^\s*(?:>\s*)?(<!-- daily-life-log:expense:id [A-Za-z0-9_-]+ -->)\s*$/.exec(out[i]);
+      if(id&&/^> - (?:\*\*)?¥\d/.test(out[i-1])&&!out[i-1].includes("daily-life-log:expense:id")){
+        out[i-1]=out[i-1].trimEnd()+" "+id[1];out.splice(i,1);i--;
+      }
+    }
+  }
+  return out.join(nl);
+}
+return { locateVisible, normalizeBoundaries, replaceBlock };
+
+})();
+
 const exerciseConfig = (() => {
 "use strict";
 
@@ -4715,26 +5541,11 @@ return { COMMON_PROJECTS, CUSTOM_PROJECTS, PRESETS, preset, configuredProjects, 
 const exerciseActivity = (() => {
 "use strict";
 const options = exerciseOptions;
+const { locateVisible, normalizeBoundaries, replaceBlock } = visibleCallout;
 const START = "<!-- daily-life-log:activity:start -->";
 const END = "<!-- daily-life-log:activity:end -->";
 function locate(markdown) {
-  let offset = 0, fence = null;
-  const starts = [], ends = [];
-  for (const line of markdown.split(/(?<=\n)/)) {
-    const text = line.trim();
-    const match = /^(`{3,}|~{3,})/.exec(text);
-    if (match) {
-      if (!fence) fence = match[1];
-      else if (match[1][0] === fence[0] && match[1].length >= fence.length) fence = null;
-    } else if (!fence) {
-      if (text === START) starts.push(offset);
-      if (text === END) ends.push(offset + line.trimEnd().length);
-    }
-    offset += line.length;
-  }
-  if (!starts.length && !ends.length) return null;
-  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error("全天活动区块重复或不完整，请先核对日记");
-  return { start: starts[0], end: ends[0] };
+  return locateVisible(markdown, "> [!time-list-exercise] 当天活动数据", START, END, undefined, {});
 }
 function normalize(draft) {
   const result = {};
@@ -4745,6 +5556,7 @@ function normalize(draft) {
   return result;
 }
 function read(markdown) {
+  markdown=normalizeBoundaries(markdown,"activity");
   const range = locate(markdown);
   if (!range) return {};
   const result = {};
@@ -4759,18 +5571,17 @@ function read(markdown) {
   return normalize(result);
 }
 function write(markdown, draft, base) {
+  markdown=normalizeBoundaries(markdown,"activity");
   const current = read(markdown);
   if (JSON.stringify(current) !== JSON.stringify(normalize(base))) throw new Error("全天活动数据已被外部修改，请刷新核对；草稿已保留");
   const next = normalize(draft);
   const range = locate(markdown);
-  const lines = [START, "> [!time-list-exercise] 当天活动数据", ">"];
+  const lines = ["> [!time-list-exercise] 当天活动数据"];
   if (next.steps !== undefined) lines.push(`> - 全天步数：${next.steps} 步`);
   if (next.calories !== undefined) lines.push(`> - 全天活动热量：${next.calories} kcal`);
-  lines.push(END);
   const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
   const block = Object.keys(next).length ? lines.join(newline) : "";
-  if (range) return markdown.slice(0, range.start) + block + markdown.slice(range.end);
-  return block ? markdown + (markdown.endsWith("\n") ? newline : newline + newline) + block + newline : markdown;
+  return replaceBlock(markdown,range,block);
 }
 function sync(day, value = {}, error = "") {
   if (day.activitySaving) return;
@@ -4820,10 +5631,9 @@ function render(parent, plugin, day, date) {
 }
 function metadataRanges(markdown) {
   try {
-    read(markdown);
     const range = locate(markdown);
     if (!range) return [];
-    return [{ from: range.start, to: range.start + START.length }, { from: range.end - END.length, to: range.end }];
+    return [!range.missingStart && { from: range.start, to: range.start + START.length, block: true }, !range.missingEnd && { from: range.end - END.length, to: range.end, block: true }].filter(Boolean);
   } catch { return []; }
 }
 return { read, write, normalize, sync, render, metadataRanges };
@@ -4833,6 +5643,7 @@ return { read, write, normalize, sync, render, metadataRanges };
 const exerciseModel = (() => {
 "use strict";
 const options = exerciseOptions;
+const { locateVisible, normalizeBoundaries, replaceBlock } = visibleCallout;
 
 const START = "<!-- daily-life-log:exercise:start -->";
 const END = "<!-- daily-life-log:exercise:end -->";
@@ -4851,25 +5662,7 @@ function validateRecord(record) {
   return record;
 }
 function locate(markdown) {
-  // Ignore marker examples inside fenced code blocks.
-  let fence = null;
-  let offset = 0;
-  const starts = [], ends = [];
-  for (const line of markdown.split(/(?<=\n)/)) {
-    const trimmed = line.trim();
-    const match = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (match) {
-      if (!fence) fence = match[1];
-      else if (match[1][0] === fence[0] && match[1].length >= fence.length) fence = null;
-    } else if (!fence) {
-      if (trimmed === START) starts.push(offset);
-      if (trimmed === END) ends.push(offset + line.trimEnd().length);
-    }
-    offset += line.length;
-  }
-  if (!starts.length && !ends.length) return null;
-  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error("运动记录区块重复或不完整，请先核对日记");
-  return { start: starts[0], end: ends[0] };
+  return locateVisible(markdown, "> [!time-list-exercise] 运动记录", START, END, /^<!-- daily-life-log:exercise:data .* -->$/, {legacy:true,standaloneFooter:true});
 }
 function decodeMetadata(block) {
   const hidden = /<!-- daily-life-log:exercise:data (.*?) -->/g;
@@ -4885,12 +5678,19 @@ function decodeMetadata(block) {
   return { data, match, hasVisible: metadata.length > 0 };
 }
 function readRecords(markdown) {
+  markdown = normalizeBoundaries(markdown, "exercise");
   const range = locate(markdown);
   if (!range) return [];
   const block = markdown.slice(range.start, range.end);
+  // A fully deleted visible card must never resurrect old hidden sessions.
+  if(range.orphanFooter){decodeMetadata(block);return [];}
+  if (range.visibleOnly) {
+    const visible = block.slice(range.missingStart ? 0 : START.length, range.missingEnd ? block.length : block.lastIndexOf(END));
+    return parseVisible(visible.replace(/\r\n/g, "\n").trim(), []);
+  }
   const { data, match, hasVisible } = decodeMetadata(block);
   if (hasVisible) {
-    const visible = block.slice(START.length, match.index).replace(/\r\n/g, "\n").trim();
+    const visible = block.slice(range.missingStart ? 0 : START.length, match.index).replace(/\r\n/g, "\n").trim();
     return parseVisible(visible, data.records);
   }
   return data.records;
@@ -4899,10 +5699,19 @@ function unescapeText(text) {
   return text.replace(/\\([\\`*_{}\[\]()#+.!|~-])/g, "$1")
     .replace(/&#8203;/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
+function recordSignature(value) {
+  // A compact stable fingerprint distinguishes equal-duration sessions.
+  // Full notes, options and measurements remain solely in visible Markdown.
+  const text=JSON.stringify([value.project,value.minutes,value.content,value.details,options.extras(value)]);
+  let hash=14695981039346656037n;
+  for(const char of text){hash=BigInt.asUintN(64,(hash^BigInt(char.codePointAt(0)))*1099511628211n);}
+  return hash.toString(36);
+}
 function parseVisible(visible, previous) {
   const records = [];
   let current = null;
   let field = null;
+  let tagGroup = "";
   for (const rawLine of visible.split("\n")) {
     const line = rawLine.replace(/^> ?/, "");
     if (/^\[!time-list-exercise\] 运动记录\s*$/.test(line)) continue;
@@ -4912,9 +5721,16 @@ function parseVisible(visible, previous) {
     const header = /^- \*\*(.*?)\*\*\s*·\s*(\d+(?:\.\d+)?)\s*分钟(?:\s|&nbsp;|&#x20;)*$/.exec(line);
     if (header) {
       current = { id: "", project: unescapeText(header[1]), minutes: Number(header[2]), content: "", details: "" };
-      records.push(current); field = null; continue;
+      records.push(current); field = null; tagGroup = ""; continue;
     }
     if (current) {
+      const nested = tagGroup && /^    - (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line);
+      if (nested) {
+        const name = tagGroup + " · " + unescapeText(nested[1]);
+        const value = options.numeric(nested[2], "指标");
+        (current.measurements ||= []).push({ name, unit: unescapeText(nested[3] || ""), value }); field = null; continue;
+      }
+      tagGroup = "";
       const measurement = /^  - 指标 (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line) || /^  - 指标 (.*?)：([^ ]+)(?: (.*))?$/.exec(line);
       if (measurement) {
         const value = options.numeric(measurement[2], "指标");
@@ -4922,7 +5738,7 @@ function parseVisible(visible, previous) {
         field = null; continue;
       }
       const tagLine = /^  - 训练选项：(.*)$/.exec(line);
-      if (tagLine) { current.tags = tagLine[1].split(" / ").map(unescapeText); field = null; continue; }
+      if (tagLine) { const tags = tagLine[1].split(" / ").map(unescapeText); current.tags = [...new Set([...(current.tags || []), ...tags])]; tagGroup = tags.length === 1 ? tags[0] : ""; field = null; continue; }
       const partLine = /^  - 训练部位：(.*)$/.exec(line);
       if (partLine) { (current.segments ||= []).push({ name: unescapeText(partLine[1]) }); field = null; continue; }
       const partValue = /^    - (组数|动作|重量|次数)：(.*)$/.exec(line);
@@ -4959,7 +5775,7 @@ function parseVisible(visible, previous) {
   // Visible deletion wins over stale metadata. Match unchanged rows first so
   // deleting one of several sessions does not transfer its ID to another row.
   const used = new Set();
-  const same = (a, b) => ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
+  const same = (a, b) => typeof b.sig === "string" ? recordSignature(a) === b.sig : ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
   const assign = (record, index) => { if (index >= 0) { record.id = previous[index].id; used.add(index); } };
   for (const record of records) assign(record, previous.findIndex((old, i) => !used.has(i) && same(record, old)));
   for (const record of records.filter((row) => !row.id)) assign(record, previous.findIndex((old, i) => !used.has(i) && old.project === record.project && old.minutes === record.minutes));
@@ -4979,6 +5795,32 @@ function parseVisible(visible, previous) {
 function escapeText(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}\[\]()#+.!|~-])/g, "\\$1");
 }
+// Summaries group measurements by their selected training option rather than repeating it.
+function detailLines(record) {
+  const groups = new Map();
+  const get = (name) => { if (!groups.has(name)) groups.set(name, []); return groups.get(name); };
+  const equivalent = (a,b) => a===b || ["走路","步行"].includes(a) && ["走路","步行"].includes(b);
+  const add = (name, text) => { if (text && !get(name).includes(text)) get(name).push(text); };
+  for (const tag of record.tags || []) get(tag);
+  const measureText = (name,value,unit) => ["重量","组数"].includes(name) && unit ? value+" "+unit : name+" "+value+(unit?" "+unit:"");
+  for (const item of record.measurements || []) {
+    if (item.value === undefined) continue;
+    const split = item.name.indexOf(" · ");
+    const name = split >= 0 ? item.name.slice(0,split) : "";
+    const label = split >= 0 ? item.name.slice(split+3) : item.name;
+    add(name,measureText(label,item.value,item.unit));
+  }
+  for (const part of record.segments || []) {
+    get(part.name); add(part.name,part.movement);
+    if (part.weight !== undefined) add(part.name,part.weight+" kg");
+    if (part.sets !== undefined) add(part.name,part.sets+" 组");
+    if (part.reps !== undefined) add(part.name,part.reps+" 次/组");
+  }
+  for (const [key,label,unit] of [["steps","步数","步"],["distance","距离","km"],["calories","活动热量","kcal"]]) {
+    if (record.metrics?.[key] !== undefined) add("",measureText(label,record.metrics[key],unit));
+  }
+  return [...groups].map(([name,parts]) => [name && !equivalent(name,record.project) ? name : "",...parts].filter(Boolean).join(" · ")).filter(Boolean);
+}
 function renderVisible(records) {
   const lines = ["### 运动记录", ""];
   for (const record of records) {
@@ -4989,8 +5831,17 @@ function renderVisible(records) {
       lines.push(`  - ${label}：${content[0]}`);
       for (const line of content.slice(1)) lines.push(`    ${line || "&#8203;"}`);
     }
-    if (record.tags?.length) lines.push(`  - 训练选项：${record.tags.map(escapeText).join(" / ")}`);
-    for (const item of record.measurements || []) lines.push(`  - 指标 ${escapeText(item.name)}：${item.value}${item.unit ? ` ${escapeText(item.unit)}` : ""}`);
+    const grouped = new Set();
+    for (const tag of record.tags || []) {
+      const matches = (record.measurements || []).filter(item => !grouped.has(item.name) && item.name.startsWith(tag + " · "));
+      lines.push("  - 训练选项：" + escapeText(tag));
+      for (const item of matches) {
+        const label = item.name.slice(tag.length + 3);
+        lines.push("    - " + escapeText(label) + "：" + item.value + (item.unit ? " " + escapeText(item.unit) : ""));
+        grouped.add(item.name);
+      }
+    }
+    for (const item of record.measurements || []) if (!grouped.has(item.name)) lines.push(`  - 指标 ${escapeText(item.name)}：${item.value}${item.unit ? ` ${escapeText(item.unit)}` : ""}`);
     for (const part of record.segments || []) {
       lines.push(`  - 训练部位：${escapeText(part.name)}`);
       if (part.sets !== undefined) lines.push(`    - 组数：${part.sets} 组`);
@@ -5005,16 +5856,18 @@ function renderVisible(records) {
   return lines.join("\n");
 }
 function writeRecords(markdown, records) {
+  markdown = normalizeBoundaries(markdown, "exercise");
   readRecords(markdown); // Refuse to overwrite damaged or duplicate blocks.
   records.forEach(validateRecord);
   const range = locate(markdown);
   const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
-  const json = JSON.stringify({ version: 2, records }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/-/g, "\\u002d");
+  // Keep the v2 minimum fields readable on older clients, but omit duplicated
+  // notes, options, and measurements. The signature preserves precise ID matching.
+  const compact = records.map(record => ({ id:record.id, project:record.project, minutes:record.minutes, content:"", details:"", sig:recordSignature(record) }));
+  const json = JSON.stringify({ version: 2, records: compact }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/-/g, "\\u002d");
   const callout = ["> [!time-list-exercise] 运动记录", ...renderVisible(records).split("\n").slice(2).map((line) => `> ${line}`)].join("\n");
-  const block = records.length ? [START, callout, "", `<!-- daily-life-log:exercise:data ${json} -->`, END].join("\n").replace(/\n/g, newline) : "";
-  if (range) return markdown.slice(0, range.start) + block + markdown.slice(range.end);
-  const separator = !markdown || /\r?\n\r?\n$/.test(markdown) ? "" : markdown.endsWith("\n") ? newline : newline + newline;
-  return block ? markdown + separator + block + newline : markdown;
+  const block = records.length ? [callout, "", `<!-- daily-life-log:exercise:data ${json} -->`].join("\n").replace(/\n/g, newline) : "";
+  return replaceBlock(markdown,range,block);
 }
 function changeRecord(markdown, record, base, remove = false) {
   const records = readRecords(markdown);
@@ -5034,6 +5887,12 @@ function metadataRanges(markdown) {
     const block = markdown.slice(range.start, range.end);
     // Validate the hidden data independently. Incomplete visible edits must not
     // expose valid comments or alter the editor's layout.
+    if (range.visibleOnly) {
+      const ranges = [];
+      if (!range.missingStart) ranges.push({ from: range.start, to: range.start + START.length, block: true });
+      if (!range.missingEnd) ranges.push({ from: range.end - END.length, to: range.end, block: true });
+      return ranges;
+    }
     const { hasVisible } = decodeMetadata(block);
     const lines = [];
     let offset = range.start;
@@ -5043,7 +5902,7 @@ function metadataRanges(markdown) {
     }
     const first = lines[0];
     const last = lines[lines.length - 1];
-    const ranges = [{ from: first.from, to: first.to, block: true }];
+    const ranges = range.missingStart ? [] : [{ from: first.from, to: first.to, block: true }];
     if (!hasVisible) return [...ranges, { from: last.from, to: last.to, block: true }];
     const dataIndex = lines.findIndex((line) => /^<!-- daily-life-log:exercise:data .* -->\r?$/.test(line.text));
     if (dataIndex < 0) return [];
@@ -5058,7 +5917,7 @@ function metadataRanges(markdown) {
     return ranges;
   } catch { return []; }
 }
-return { PROJECTS, projectColor, validateRecord, readRecords, writeRecords, changeRecord, metadataRanges };
+return { PROJECTS, projectColor, detailLines, validateRecord, readRecords, writeRecords, changeRecord, metadataRanges };
 
 })();
 
@@ -5281,6 +6140,7 @@ return { renderExerciseFields, selectProject };
 const exercisePanel = (() => {
 "use strict";
 const model = exerciseModel;
+const dateBar = recordDate;
 const options = exerciseOptions;
 const fieldsUI = exerciseFields;
 const activity = exerciseActivity;
@@ -5373,25 +6233,8 @@ function renderExercisePanel(parent, plugin, iconButton) {
   const configured = plugin.exerciseConfig;
   const fileMode = Boolean(plugin.settings.exerciseConfigFile || configured);
   if (configured) generated.reconcileDraft(day, configured);
+  dateBar.render(parent, date, "训练", (value) => { if (!validDate(value)) return false; ui.date = value; plugin.render(); return true; }, iconButton);
   if (plugin.exerciseConfigError) parent.createEl("p", { cls: "time-list-exercise-feedback", text: plugin.exerciseConfigError });
-  const dateRow = parent.createDiv({ cls: "time-list-exercise-date-row" });
-  const dateTools = dateRow.createDiv({ cls: "time-list-life-date-nav" });
-  const selectDate = (value) => { if (validDate(value)) { ui.date = value; plugin.render(); } };
-  const shifted = (value, amount) => {
-    const parsed = new Date(`${value}T12:00:00`); parsed.setDate(parsed.getDate() + amount);
-    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
-  };
-  const arrow = (icon, title, callback) => iconButton ? iconButton(dateTools, icon, title, callback) : (() => {
-    const button = dateTools.createEl("button", { text: icon === "chevron-left" ? "‹" : "›", cls: "time-list-icon-button", attr: { type: "button", "aria-label": title } });
-    button.addEventListener("click", callback); return button;
-  })();
-  arrow("chevron-left", "前一天训练", () => selectDate(shifted(date, -1)));
-  const picker = dateTools.createEl("input", { attr: { type: "date", value: date, max: localDate(), "aria-label": "训练日期" } });
-  picker.value = date;
-  picker.addEventListener("change", () => { if (validDate(picker.value)) selectDate(picker.value); else picker.value = date; });
-  arrow("chevron-right", "后一天训练", () => selectDate(shifted(date, 1))).disabled = today;
-  dateTools.createEl("button", { text: "昨天", attr: { type: "button" } }).addEventListener("click", () => selectDate(shifted(localDate(), -1)));
-  dateTools.createEl("button", { text: "今天", attr: { type: "button" } }).addEventListener("click", () => selectDate(localDate()));
   if (!day.loaded) {
     parent.createEl("p", { text: day.error || "正在读取运动记录…" });
     if (!day.loading && !day.error) void load(plugin, ui, day, date);
@@ -5534,10 +6377,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
     rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.minutes} 分钟` });
     const remark = combinedRemark(record);
     if (remark) row.createEl("p", { text: remark });
-    if (record.tags?.length) row.createEl("p", { text: record.tags.join(" · ") });
-    for (const item of record.measurements || []) row.createEl("p", { text: `${item.name}：${item.value}${item.unit ? ` ${item.unit}` : ""}` });
-    for (const part of record.segments || []) row.createEl("p", { text: [part.name, part.sets !== undefined ? `${part.sets} 组` : "", part.movement, part.weight !== undefined ? `${part.weight} kg` : "", part.reps !== undefined ? `${part.reps} 次/组` : ""].filter(Boolean).join(" · ") });
-    if (record.metrics) row.createEl("p", { text: [["steps", "步"], ["distance", "km"], ["calories", "kcal"]].filter(([key]) => record.metrics[key] !== undefined).map(([key, unit]) => `${record.metrics[key]} ${unit}`).join(" · ") });
+    for (const text of model.detailLines(record)) row.createEl("p", { text });
     const buttons = row.createDiv({ cls: "time-list-exercise-actions" });
     const edit = buttons.createEl("button", { text: "编辑", attr: { type: "button" } });
     edit.disabled = Boolean(day.saving);
@@ -5567,9 +6407,464 @@ return { renderExercisePanel, syncFromFiles };
 
 })();
 
+const expenseModel = (() => {
+"use strict";
+const { locateVisible, normalizeBoundaries, replaceBlock } = visibleCallout;
+
+const START = "<!-- daily-life-log:expenses:start -->";
+const END = "<!-- daily-life-log:expenses:end -->";
+const ID = /^[A-Za-z0-9_-]+$/;
+const CATEGORIES = ["餐饮", "购物", "生活", "学习", "运动", "交通", "医疗", "其他"];
+const PERIODS = [["daily", "每天"], ["weekly", "每周"], ["monthly", "每月"]];
+
+function amountToCents(raw) {
+  const value = String(raw ?? "").trim();
+  const match = /^(\d*)(?:\.(\d{1,2}))?$/.exec(value);
+  if (!match || (!match[1] && !match[2])) throw new Error("金额需为正数，最多两位小数");
+  const cents = Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents) || cents <= 0) throw new Error("金额需为正数，最多两位小数");
+  return cents;
+}
+function formatCents(cents) {
+  if (!Number.isSafeInteger(cents) || cents < 0) throw new Error("金额格式不正确");
+  return (Math.floor(cents / 100)) + "." + String(cents % 100).padStart(2, "0");
+}
+function normalizeRecord(record) {
+  if (!record || typeof record.id !== "string" || !ID.test(record.id) || !Number.isSafeInteger(record.cents) || record.cents <= 0) throw new Error("消费记录格式错误");
+  const category = typeof record.category === "string" ? record.category.trim() : "";
+  const note = typeof record.note === "string" ? record.note.trim() : "";
+  if (!category || /[\r\n]/.test(category) || /[\r\n]/.test(note)) throw new Error("类别不能为空，备注请填写一行");
+  return { id: record.id, cents: record.cents, category, note };
+}
+function newId(prefix = "expense") { return prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10); }
+function recurringId(ruleId, date) { return "fixed-" + ruleId + "-" + date; }
+function isRecurring(id) { return /^fixed-.+-\d{4}-\d{2}-\d{2}$/.test(id); }
+function escapeText(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/·/g, "&#183;").replace(/([\\\x60*_{}\[\]()#+.!|~-])/g, "\\$1");
+}
+function unescapeText(text) {
+  return text.replace(/\\([\\\x60*_{}\[\]()#+.!|~-])/g, "$1").replace(/&#183;/g, "·").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+function locate(markdown) {
+  return locateVisible(markdown, "> [!time-list-expenses] 消费记录", START, END, /^<!-- daily-life-log:expenses:skipped .* -->$/, {legacy:true,standaloneFooter:true});
+}
+function read(markdown) {
+  markdown = normalizeBoundaries(markdown, "expenses");
+  const range = locate(markdown);
+  if (!range) return { records: [], skipped: [], exists: false };
+  const records = [], skipped = [];
+  const occurrences = new Map();
+  const reserved = new Set([...String(markdown).slice(range.start, range.end).matchAll(/<!-- daily-life-log:expense:id ([A-Za-z0-9_-]+) -->/g)].map(match=>match[1]));
+  let sawSkipped = false;
+  for (const raw of String(markdown).slice(range.start, range.end).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || [START, END, "> [!time-list-expenses] 消费记录", ">"].includes(line) || /^>\s*-\s*$/.test(line)) continue;
+    const tombstone = /^<!-- daily-life-log:expenses:skipped (.*?) -->$/.exec(line);
+    if (tombstone) {
+      if (sawSkipped) throw new Error("消费取消记录重复");
+      sawSkipped = true;
+      let data; try { data = JSON.parse(tombstone[1]); } catch { throw new Error("消费取消记录损坏"); }
+      if (!Array.isArray(data) || data.some((id) => !ID.test(id) || !isRecurring(id))) throw new Error("消费取消记录损坏");
+      skipped.push(...data); continue;
+    }
+    const tag = /[ \t]*<!-- daily-life-log:expense:id ([A-Za-z0-9_-]+) -->$/.exec(line);
+    const visible = tag ? line.slice(0,tag.index) : line;
+    const row = /^> - (?:\*\*)?¥(\d+(?:\.\d{1,2})?)(?:\*\*)? · (.*?)(?: · (.*?))?$/.exec(visible);
+    if (!row) throw new Error("消费正文格式暂无法识别，请核对日记；未覆盖原记录");
+    const signature = JSON.stringify([row[1], row[2], row[3] || ""]);
+    let repeat = (occurrences.get(signature) || 0) + 1;
+    let hash = 0; for (const char of signature) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+    const prefix = "expense-note-" + hash.toString(36) + "-";
+    while (!tag && reserved.has(prefix + repeat)) repeat++;
+    occurrences.set(signature, repeat);
+    const id = tag?.[1] || prefix + repeat;
+    reserved.add(id);
+    records.push(normalizeRecord({ id, cents: amountToCents(row[1]), category: unescapeText(row[2]), note: unescapeText(row[3] || "") }));
+  }
+  if (new Set(records.map((item) => item.id)).size !== records.length) throw new Error("消费记录 ID 重复");
+  return { records, skipped: [...new Set(skipped)], exists: true };
+}
+function write(markdown, state) {
+  markdown = normalizeBoundaries(markdown, "expenses");
+  read(markdown); // Do not overwrite damaged records.
+  const records = state.records.map(normalizeRecord);
+  if (new Set(records.map((item) => item.id)).size !== records.length) throw new Error("消费记录 ID 重复");
+  const skipped = [...new Set(state.skipped || [])];
+  if (skipped.some((id) => !ID.test(id) || !isRecurring(id))) throw new Error("消费取消记录错误");
+  const range = locate(markdown), nl = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const lines = [];
+  if (records.length) {
+    lines.push("> [!time-list-expenses] 消费记录");
+    for (const item of records) lines.push("> - **¥" + formatCents(item.cents) + "** · " + escapeText(item.category) + (item.note ? " · " + escapeText(item.note) : "") + " <!-- daily-life-log:expense:id " + item.id + " -->");
+  }
+  if (skipped.length && records.length) lines.push("");
+  if (skipped.length) lines.push("<!-- daily-life-log:expenses:skipped " + JSON.stringify(skipped).replace(/-/g, "\\u002d") + " -->");
+  const block = records.length || skipped.length ? lines.join(nl) : "";
+  return replaceBlock(markdown,range,block);
+}
+function same(a, b) { return JSON.stringify(normalizeRecord(a)) === JSON.stringify(normalizeRecord(b)); }
+function changeRecord(markdown, next, base = null, remove = false) {
+  const state = read(markdown);
+  const record = normalizeRecord(next), index = state.records.findIndex((item) => item.id === record.id);
+  if (base && (index < 0 || !same(base, state.records[index]))) throw new Error("该消费记录已被外部修改或删除，请刷新后核对");
+  if (!base && index >= 0) throw new Error("消费记录已存在，请刷新");
+  if (remove) {
+    if (index < 0) throw new Error("消费记录已不存在");
+    state.records.splice(index, 1);
+    if (isRecurring(record.id)) state.skipped.push(record.id);
+  } else if (index >= 0) state.records[index] = record;
+  else state.records.push(record);
+  return write(markdown, state);
+}
+function ensureRecurring(markdown, records) {
+  const state = read(markdown); let changed = false;
+  for (const raw of records) {
+    const record = normalizeRecord(raw);
+    if (!isRecurring(record.id)) throw new Error("固定消费 ID 错误");
+    if (state.records.some((item) => item.id === record.id) || state.skipped.includes(record.id)) continue;
+    state.records.push(record); changed = true;
+  }
+  return changed ? write(markdown, state) : markdown;
+}
+function total(records) {
+  return records.reduce((sum, record) => {
+    const next = sum + record.cents;
+    if (!Number.isSafeInteger(next)) throw new Error("消费金额过大");
+    return next;
+  }, 0);
+}
+function dayKey(date) { return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0"); }
+function dateFromKey(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value + "T12:00:00");
+  return Number.isNaN(date.getTime()) || dayKey(date) !== value ? null : date;
+}
+function localDate() { return dayKey(new Date()); }
+function shiftDate(value, offset) { const date = dateFromKey(value); if (!date) throw new Error("日期无效"); date.setDate(date.getDate() + offset); return dayKey(date); }
+function normalizeRule(raw) {
+  const record = normalizeRecord(raw);
+  if (!PERIODS.some(([key]) => key === raw.period) || !dateFromKey(raw.start) || (raw.through && !dateFromKey(raw.through))) throw new Error("固定支出周期或日期无效");
+  return { ...record, period: raw.period, start: raw.start, through: raw.through || "", enabled: raw.enabled !== false };
+}
+function dueDates(raw, today) {
+  const rule = normalizeRule(raw);
+  if (!dateFromKey(today)) throw new Error("日期无效");
+  if (!rule.enabled || rule.start > today || rule.through >= today) return [];
+  const start = dateFromKey(rule.start), dates = [];
+  // Restart from the watermark efficiently, preserving the original weekly/monthly anchor.
+  const min = rule.through && rule.through > rule.start ? shiftDate(rule.through, 1) : rule.start;
+  if (rule.period === "monthly") {
+    const anchor = start.getDate(), threshold = dateFromKey(min);
+    let offset = Math.max(0, (threshold.getFullYear() - start.getFullYear()) * 12 + threshold.getMonth() - start.getMonth());
+    for (let i = 0; i <= 1200; i++, offset++) {
+      const target = new Date(start.getFullYear(), start.getMonth() + offset, 1, 12);
+      const last = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12).getDate();
+      target.setDate(Math.min(anchor, last));
+      const key = dayKey(target);
+      if (key > today) return dates;
+      if (key >= rule.start && key >= min && key > rule.through) dates.push(key);
+    }
+  } else {
+    const step = rule.period === "weekly" ? 7 : 1;
+    const a = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
+    const t = dateFromKey(min);
+    const b = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+    let key = shiftDate(rule.start, Math.max(0, Math.ceil((b - a) / 86400000 / step)) * step);
+    for (let i = 0; i <= 3660; i++, key = shiftDate(key, step)) {
+      if (key > today) return dates;
+      if (key > rule.through) dates.push(key);
+    }
+  }
+  throw new Error("固定支出需补记的日期过多，请缩短开始日期");
+}
+function metadataRanges(markdown) {
+  try {
+    const range = locate(markdown);
+    if (!range) return [];
+    const ranges = []; let offset = range.start;
+    for (const raw of String(markdown).slice(range.start, range.end).split("\n")) {
+      const text = raw.trim();
+      if (text === START || text === END || /^<!-- daily-life-log:expenses:skipped \[.*\] -->$/.test(text)) ranges.push({ from: offset, to: offset + raw.replace(/\r$/, "").length, block: true });
+      else {
+        const match = / ?<!-- daily-life-log:expense:id [A-Za-z0-9_-]+ -->/.exec(raw);
+        if (match) ranges.push({ from: offset + match.index, to: offset + match.index + match[0].length, block: false });
+      }
+      offset += raw.length + 1;
+    }
+    return ranges;
+  } catch { return []; }
+}
+
+return { CATEGORIES, PERIODS, amountToCents, formatCents, normalizeRecord, newId, recurringId, isRecurring, read, write, changeRecord, ensureRecurring, total, localDate, dateFromKey, shiftDate, normalizeRule, dueDates, metadataRanges };
+
+})();
+
+const expenseConfig = (() => {
+"use strict";
+const model = expenseModel;
+
+const HEADER = ["编号", "项目", "金额（元）", "类别", "周期", "开始日期", "状态"];
+
+function splitCells(line) {
+  const text = line.trim();
+  if (!text.startsWith("|") || !text.endsWith("|")) throw new Error("固定支出请使用完整表格行");
+  const cells = []; let cell = "", escaped = false;
+  for (const char of text.slice(1, -1)) {
+    if (escaped) { cell += char; escaped = false; }
+    else if (char === "\\") escaped = true;
+    else if (char === "|") { cells.push(cell.trim()); cell = ""; }
+    else cell += char;
+  }
+  if (escaped) cell += "\\";
+  cells.push(cell.trim()); return cells;
+}
+function parse(markdown) {
+  let section = false, found = false, header = false, divider = false, fence = false;
+  const rules = [], seen = new Set();
+  const lines = String(markdown || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i].trim();
+    if (/^(\x60{3,}|~{3,})/.test(text)) { fence = !fence; continue; }
+    if (fence) continue;
+    if (/^##\s+/.test(text)) { section = /^##\s+固定支出\s*$/.test(text); if (section) { if (found) throw new Error("固定支出标题重复"); found = true; } continue; }
+    if (!section || !text || /^<!--/.test(text)) continue;
+    if (!text.startsWith("|")) throw new Error("固定支出第 " + (i + 1) + " 行应为规则表格");
+    const cells = splitCells(text);
+    if (!header) {
+      if (JSON.stringify(cells) !== JSON.stringify(HEADER)) throw new Error("固定支出表头应为： " + HEADER.join(" | "));
+      header = true; continue;
+    }
+    if (!divider) {
+      if (cells.length !== 7 || cells.some((cell) => !/^:?-{3,}:?$/.test(cell))) throw new Error("固定支出表格分隔行不完整");
+      divider = true; continue;
+    }
+    if (cells.every((cell) => !cell)) continue;
+    if (cells.length !== 7) throw new Error("固定支出第 " + (i + 1) + " 行必须填写七列");
+    const [id, note, amount, category, cycle, start, state] = cells;
+    const period = model.PERIODS.find(([, label]) => label === cycle)?.[0];
+    if (!id || !category || !period || !["启用","暂停"].includes(state)) throw new Error("固定支出第 " + (i + 1) + " 行字段不完整或周期、状态无效");
+    if (seen.has(id)) throw new Error("固定支出编号重复：" + id);
+    seen.add(id);
+    try { rules.push(model.normalizeRule({ id, note, cents: model.amountToCents(amount), category, period, start, enabled: state === "启用" })); }
+    catch (error) { throw new Error("固定支出第 " + (i + 1) + " 行：" + error.message); }
+  }
+  if (!found || !header || !divider) throw new Error("固定支出文档缺少「## 固定支出」表格");
+  return rules;
+}
+function cell(value) { return String(value).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/[\r\n]/g, " "); }
+function template(rules = []) {
+  const lines = [
+    "# 固定支出", "",
+    "一行一笔固定支出。周期填写「每天」「每周」「每月」，状态填写「启用」或「暂停」。",
+    "编号必须唯一，可用英文字母、数字、短横线和下划线；修改已有规则时不要改编号。",
+    "新规则从开始日期补记到今天。已有规则修改、暂停、删除只影响之后；删除当次消费不影响之后的周期。",
+    "", "下面是示例（不会自动记账）：", "", "\x60\x60\x60text",
+    "| breakfast | 早餐 | 12.00 | 餐饮 | 每天 | 2027-01-01 | 启用 |", "\x60\x60\x60", "",
+    "## 固定支出", "",
+    "| " + HEADER.join(" | ") + " |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...rules.map((raw) => { const rule = model.normalizeRule(raw); return "| " + [rule.id, rule.note, model.formatCents(rule.cents), rule.category, model.PERIODS.find(([key]) => key === rule.period)[1], rule.start, rule.enabled ? "启用" : "暂停"].map(cell).join(" | ") + " |"; }),
+    "",
+  ];
+  return lines.join("\n");
+}
+function signature(rule) { const { through, ...rest } = model.normalizeRule(rule); return JSON.stringify(rest); }
+function reconcile(parsed, oldRules = [], retired = {}, today) {
+  const old = new Map(oldRules.map((rule) => [rule.id, model.normalizeRule(rule)]));
+  const removed = new Map(Object.entries(retired || {}).filter(([, value]) => model.dateFromKey(value)));
+  const rules = [];
+  const max = (...values) => values.filter(Boolean).sort().at(-1) || "";
+  for (const raw of parsed) {
+    const rule = model.normalizeRule(raw), previous = old.get(rule.id);
+    if (previous) {
+      rule.through = signature(previous) === signature(rule) ? previous.through : max(previous.through, today);
+      old.delete(rule.id);
+    } else if (removed.has(rule.id)) {
+      rule.through = max(removed.get(rule.id), today);
+      removed.delete(rule.id);
+    }
+    rules.push(rule);
+  }
+  for (const [id, previous] of old) removed.set(id, max(previous.through, today));
+  return { rules, retired: Object.fromEntries(removed) };
+}
+
+return { parse, template, reconcile };
+
+})();
+
+const expensePanel = (() => {
+"use strict";
+const model = expenseModel;
+const dateBar = recordDate;
+
+function stateFor(plugin) {
+  const folder = plugin.settings.dailyFolder;
+  if (!plugin.expenseUI || plugin.expenseUI.folder !== folder) plugin.expenseUI = { folder, date: model.localDate(), days: new Map() };
+  const ui = plugin.expenseUI;
+  if (!ui.days.has(ui.date)) ui.days.set(ui.date, { draft: { category: model.CATEGORIES[0], amount: "", note: "" }, error: "", base: null });
+  return { ui, day: ui.days.get(ui.date) };
+}
+function snapshot(plugin, date) { return plugin.expenseSnapshots?.get(date) || { records: [], skipped: [], exists: false }; }
+function quickEntries(plugin, date) {
+  const seen = new Set(), items = [];
+  const snapshots = [...(plugin.expenseSnapshots || new Map())].filter(([key]) => key <= date).sort(([a], [b]) => b.localeCompare(a));
+  for (const [, state] of snapshots) {
+    if (state.error) continue;
+    for (const record of [...state.records].reverse()) {
+      if (model.isRecurring(record.id)) continue;
+      const key = JSON.stringify([record.category, record.cents, record.note]);
+      if (seen.has(key)) continue;
+      seen.add(key); items.push(record);
+      if (items.length >= 6) return items;
+    }
+  }
+  return items;
+}
+function syncControl(element, active) {
+  element.classList?.toggle("is-active", active);
+  element.setAttribute?.("aria-pressed", String(active));
+}
+async function change(plugin, ui, day, record, base, remove = false, clearDraft = true) {
+  if (day.saving || ui.folder !== plugin.settings.dailyFolder) return;
+  const date = ui.date;
+  globalThis.clearTimeout?.(day.messageTimer); day.messageUntil = 0; day.saving = true; day.error = ""; day.message = ""; plugin.render();
+  try {
+    await plugin.mutateDailyNote(date, (markdown) => model.changeRecord(markdown, record, base, remove), !remove);
+    if ((!remove && clearDraft) || day.base?.id === record.id) { day.draft = { category: record.category, amount: "", note: "" }; day.base = null; }
+    day.confirmDelete = null;
+    day.message = remove ? "已删除" : "已记录";
+    day.messageUntil = Date.now() + 2000;
+    const until = day.messageUntil;
+    day.messageTimer = globalThis.setTimeout?.(() => {
+      if (day.messageUntil !== until) return;
+      day.message = ""; day.messageUntil = 0;
+      if (plugin.expenseUI === ui && ui.date === date) plugin.expenseView?.sync();
+    }, 2000);
+    day.messageTimer?.unref?.();
+  } catch (error) { day.error = error.message; }
+  finally { day.saving = false; plugin.render(); }
+}
+function renderExpensePanel(parent, plugin, iconButton) {
+  const { ui, day } = stateFor(plugin);
+  const date = ui.date, today = model.localDate();
+  const section = parent.createDiv({ cls: "time-list-expenses time-list-life-section" });
+  const header = dateBar.render(section, date, "消费", (value) => { if (!model.dateFromKey(value) || value > model.localDate()) return false; ui.date = value; plugin.render(); return true; }, iconButton);
+  const button = (host, title, callback, options = {}) => {
+    const el = host.createEl("button", { text: title, cls: options.cls || "", attr: { type: "button", ...(options.label ? { "aria-label": options.label } : {}) } });
+    el.addEventListener("click", callback); return el;
+  };
+  const status = header.createDiv({ cls: "time-list-expense-status", attr: { role: "status", "aria-live": "polite" } });
+
+  const quick = section.createDiv({ cls: "time-list-expense-quick" });
+  quick.createEl("strong", { text: "常用消费" });
+  const quickGrid = quick.createDiv({ cls: "time-list-expense-quick-grid" });
+  let quickButtons = [], quickKey = "";
+  const syncQuick = () => {
+    const items = quickEntries(plugin, date);
+    const key = JSON.stringify(items.map(item=>[item.category,item.cents,item.note]));
+    if(key===quickKey)return;
+    quickKey=key;quickGrid.empty();quickButtons=[];
+    for(const item of items){
+      const entry=quickGrid.createEl("button",{cls:"time-list-expense-quick-item",attr:{type:"button","aria-label":"记一笔 "+(item.note||item.category)+" ¥"+model.formatCents(item.cents)}});
+      entry.createSpan({text:item.note||item.category});
+      entry.createEl("strong",{text:"¥"+model.formatCents(item.cents)});
+      entry.addEventListener("click",()=>change(plugin,ui,day,{...item,id:model.newId()},null,false,false));
+      quickButtons.push(entry);
+    }
+    if(!items.length)quickGrid.createSpan({cls:"time-list-expense-hint",text:"记录几笔后，常用消费会出现在这里"});
+  };
+
+  const form = section.createDiv({ cls: "time-list-expense-form" });
+  const formHead = form.createDiv({ cls: "time-list-expense-heading" });
+  const title = formHead.createEl("strong", { text: "记一笔" });
+  const cancel = button(formHead, "取消编辑", () => { day.base = null; day.draft = { category: day.draft.category || model.CATEGORIES[0], amount: "", note: "" }; sync(true); }, { cls: "time-list-expense-link" });
+  const amountRow = form.createDiv({ cls: "time-list-expense-amount" });
+  amountRow.createSpan({ text: "¥" });
+  const amount = amountRow.createEl("input", { attr: { type: "text", inputmode: "decimal", placeholder: "0.00", "aria-label": "消费金额" } });
+  const categories = form.createDiv({ cls: "time-list-expense-categories", attr: { role: "group", "aria-label": "消费类别" } });
+  const categoryButtons = model.CATEGORIES.map((category) => [category, button(categories, category, () => { day.draft.category = category; sync(); }, { cls: "time-list-expense-category" })]);
+  const note = form.createEl("input", { cls: "time-list-expense-note", attr: { type: "text", placeholder: "备注（选填）", "aria-label": "消费备注" } });
+  amount.addEventListener("input", () => { day.draft.amount = amount.value; });
+  note.addEventListener("input", () => { day.draft.note = note.value; });
+  const saveButton = button(form, "保存消费", async () => {
+    try {
+      const record = { id: day.base?.id || model.newId(), cents: model.amountToCents(day.draft.amount), category: day.draft.category || model.CATEGORIES[0], note: String(day.draft.note || "").trim() };
+      model.normalizeRecord(record);
+      await change(plugin, ui, day, record, day.base);
+    } catch (error) { day.error = error.message; sync(); }
+  }, { cls: "time-list-expense-save" });
+  amount.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveButton.click?.(); } });
+
+  const history = section.createDiv({ cls: "time-list-expense-history" });
+  const historyHead = history.createDiv({ cls: "time-list-expense-heading" });
+  historyHead.createEl("strong", { text: date === today ? "今日消费" : "当天消费" });
+  const totalEl = historyHead.createEl("strong", { cls: "time-list-expense-total", text: "—" });
+  const historyList = history.createDiv({ cls: "time-list-expense-list" });
+
+
+  const rulesBox = section.createDiv({ cls: "time-list-expense-rules" });
+  const ruleHead = rulesBox.createDiv({ cls: "time-list-expense-heading" });
+  ruleHead.createEl("strong", { text: "固定支出" });
+  const openRules = () => plugin.openExpenseConfig();
+  if (iconButton) iconButton(ruleHead, "pencil", "编辑固定支出文件", openRules);
+  else button(ruleHead, "✎", openRules, { cls: "time-list-expense-link", label: "编辑固定支出文件" });
+  const ruleMessage = rulesBox.createDiv({ cls: "time-list-expense-status", attr: { role: "status" } });
+
+  let historyKey = "";
+  let historyActions = [];
+  function sync(forceFields = false) {
+    const data = snapshot(plugin, date);
+    status.setText(data.error || day.error || (day.saving ? "保存中" : day.messageUntil > Date.now() ? day.message : ""));
+    syncQuick();
+    quickButtons.forEach((el) => { el.disabled = !!(day.saving || data.error); });
+    saveButton.disabled = !!(day.saving || data.error);
+    title.setText(day.base ? "编辑消费" : "记一笔");
+    saveButton.setText?.(day.base ? "保存修改" : "保存消费");
+    cancel.disabled = !day.base;
+    cancel.style?.setProperty("visibility", day.base ? "visible" : "hidden");
+    for (const [category, el] of categoryButtons) { syncControl(el, day.draft.category === category); el.disabled = !!day.saving; }
+    amount.disabled = note.disabled = !!day.saving;
+    if (forceFields || amount.ownerDocument?.activeElement !== amount) amount.value = day.draft.amount || "";
+    if (forceFields || note.ownerDocument?.activeElement !== note) note.value = day.draft.note || "";
+    totalEl.setText(data.error || !data.exists ? "—" : "¥" + model.formatCents(model.total(data.records)));
+    const nextHistory = JSON.stringify([data.records, data.error, day.confirmDelete]);
+    if (nextHistory !== historyKey) {
+      historyKey = nextHistory;
+      historyList.empty?.(); historyActions = [];
+      for (const record of data.records) {
+        const row = historyList.createDiv({ cls: "time-list-expense-row" });
+        const copy = row.createDiv({ cls: "time-list-expense-copy" });
+        copy.createEl("strong", { text: record.note || record.category });
+        copy.createSpan({ cls: "time-list-expense-hint", text: record.category + (model.isRecurring(record.id) ? " · 固定" : "") });
+        row.createSpan({ cls: "time-list-expense-value", text: "¥" + model.formatCents(record.cents) });
+        const actions = row.createDiv({ cls: "time-list-expense-row-actions" });
+        const edit = button(actions, "编辑", () => { day.base = { ...record }; day.draft = { category: record.category, amount: model.formatCents(record.cents), note: record.note }; sync(true); }, { cls: "time-list-expense-link", label: "编辑 " + (record.note || record.category) });
+        const remove = button(actions, day.confirmDelete === record.id ? (model.isRecurring(record.id) ? "仅删本次" : "确认删除") : "删除", () => {
+          if (day.confirmDelete !== record.id) { day.confirmDelete = record.id; sync(); return; }
+          return change(plugin, ui, day, record, record, true);
+        }, { cls: "time-list-expense-link", label: "删除 " + (record.note || record.category) });
+        remove.setAttribute?.("title", model.isRecurring(record.id) ? "仅删除当次，之后按规则自动记录" : "删除该消费");
+        historyActions.push(edit, remove);
+      }
+      if (!data.records.length) historyList.createSpan({ cls: "time-list-expense-hint", text: data.error ? "请先核对日记中的消费记录" : "还没有消费记录" });
+    }
+    historyActions.forEach((el) => { el.disabled = !!day.saving; });
+    ruleMessage.setText(plugin.expenseConfigError || plugin.expenseGenerationError || "");
+
+  }
+  plugin.expenseView = { section, context: plugin.mealViewContext?.(date), sync };
+  sync(true);
+}
+
+return { renderExpensePanel, quickEntries };
+
+})();
+
 const recordsPanel = (() => {
 "use strict";
 const exercise = exercisePanel;
+const expenses = expensePanel;
 
 const SECTIONS = [
   { key: "exercise", label: "运动", description: "记录运动项目、训练时长和训练内容，组数与重量可选。" },
@@ -5603,6 +6898,7 @@ function renderRecordsPanel(parent, selectedTab, onSelect, plugin, iconButton) {
     plugin.renderMealRecords(content);
     return;
   }
+  if (selected.key === "expenses" && plugin) { expenses.renderExpensePanel(content, plugin, iconButton); return; }
   content.createEl("h4", { text: `${selected.label}记录` });
   content.createEl("p", { text: selected.description });
   content.createEl("p", { cls: "time-list-records-status", text: "记录功能待接入，当前仅开放面板切换。" });

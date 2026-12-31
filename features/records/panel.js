@@ -1,5 +1,6 @@
 "use strict";
 const exercise = require("./exercise-panel");
+const expenses = require("./expense-panel");
 
 const SECTIONS = [
   { key: "exercise", label: "运动", description: "记录运动项目、训练时长和训练内容，组数与重量可选。" },
@@ -33,6 +34,7 @@ function renderRecordsPanel(parent, selectedTab, onSelect, plugin, iconButton) {
     plugin.renderMealRecords(content);
     return;
   }
+  if (selected.key === "expenses" && plugin) { expenses.renderExpensePanel(content, plugin, iconButton); return; }
   content.createEl("h4", { text: `${selected.label}记录` });
   content.createEl("p", { text: selected.description });
   content.createEl("p", { cls: "time-list-records-status", text: "记录功能待接入，当前仅开放面板切换。" });

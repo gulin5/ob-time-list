@@ -49,7 +49,7 @@ test("可见正文的删除和修改优先于隐藏数据，删除同项目记�
 test("运动隐藏范围只覆盖元数据，不覆盖可见记录或代码示例", () => {
   const markdown = model.writeRecords("", [training()]);
   const ranges = model.metadataRanges(markdown);
-  assert.equal(ranges.length, 2);
+  assert.equal(ranges.length, 1);
   const visible = ranges.reduceRight((text, range) => text.slice(0, range.from) + text.slice(range.to), markdown);
   assert.match(visible, /\*\*泰拳\*\*/);
   assert.equal(visible.includes('"version"'), false);
@@ -278,7 +278,7 @@ test("默认直接记录今天，补记入口折叠；项目和时长快捷选�
   const { plugin } = setup();
   render(plugin); await settle();
   let root = render(plugin);
-  const dateTools = root.find((el) => el.options.cls === "time-list-life-date-nav");
+  const dateTools = root.find((el) => el.options.cls === "time-list-life-date-nav time-list-record-date-nav");
   assert.equal(dateTools.tag, "div");
   const day = plugin.exerciseUI.days.get(plugin.exerciseUI.date);
   root.find((el) => el.options.text === "泰拳").events.click();
@@ -501,4 +501,90 @@ test("带全角冒号的自定义指标名称可以保存并读取", () => {
   const markdown = model.changeRecord("", record, null);
   assert.deepEqual(model.readRecords(markdown), [record]);
   assert.throws(() => model.readRecords(markdown.replace("距离：3 米", "距离：-3 米")), /指标需为数字/);
+});
+
+test("运动、饮食、消费共享同一个日期栏结构与日期切换规则", () => {
+  const dateBar = require("../features/records/record-date");
+  const now = new Date();
+  const today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+  for (const kind of ["训练", "饮食", "消费"]) {
+    let chosen;
+    const host = new Element();
+    const header = dateBar.render(host, today, kind, (value) => { chosen = value; return true; });
+    assert.equal(header.options.cls, "time-list-record-date");
+    const nav = header.children[0];
+    assert.equal(nav.options.cls, "time-list-life-date-nav time-list-record-date-nav");
+    assert.deepEqual(nav.children.map((el) => el.tag), ["button", "input", "button", "button", "button"]);
+    assert.equal(nav.children[1].value, today);
+    assert.equal(nav.children[2].disabled, true);
+    nav.children[3].events.click();
+    assert.ok(chosen < today);
+    nav.children[4].events.click();
+    assert.equal(chosen, today);
+    nav.children[1].value = "9999-01-01";
+    nav.children[1].events.change();
+    assert.equal(nav.children[1].value, today);
+  }
+});
+
+test("旧运动起始标记丢失时安全读取，下次保存使用原生 Markdown 边界", () => {
+  const original = model.writeRecords("前文\n", [{ ...training(), project: "步行", minutes: 15, content: "", details: "", tags: ["走路"], measurements: [{ name: "走路 · 距离", value: 3000, unit: "米" }] } ]).replace("> [!time-list-exercise] 运动记录","<!-- daily-life-log:exercise:start -->\n> [!time-list-exercise] 运动记录").trimEnd()+"\n<!-- daily-life-log:exercise:end -->\n后文";
+  const missing = original.replace("<!-- daily-life-log:exercise:start -->\n", "").replace("\n\n<!-- daily-life-log:exercise:data", "\n<!-- daily-life-log:exercise:data");
+  const records = model.readRecords(missing);
+  assert.equal(records[0].minutes, 15);
+  assert.equal(records[0].measurements[0].value, 3000);
+  const ranges = model.metadataRanges(missing);
+  assert.equal(ranges.length, 1);
+  assert.ok(missing.slice(0, ranges[0].from).includes("> [!time-list-exercise] 运动记录"));
+  const repaired = model.writeRecords(missing, records);
+  assert.ok(!repaired.includes("<!-- daily-life-log:exercise:start -->"));
+  assert.ok(!repaired.includes("<!-- daily-life-log:exercise:end -->"));
+  assert.ok(repaired.startsWith("前文"));
+  assert.ok(repaired.endsWith("后文"));
+  assert.deepEqual(model.readRecords(repaired), records);
+  assert.throws(() => model.readRecords(missing.replace("<!-- daily-life-log:exercise:data", "其他正文\n<!-- daily-life-log:exercise:data")), /不完整/);
+  assert.throws(() => model.readRecords(missing + missing), /重复或不完整/);
+  assert.throws(() => model.readRecords(missing.replace('"version":2', '"version":9')), /版本/);
+  assert.deepEqual(model.readRecords("```markdown\n" + missing + "\n```"), []);
+});
+
+test("训练选项与同名指标合并展示，同时分组 Markdown 保留全部原数据", () => {
+  const leg = { id: "leg", project: "健身", minutes: 30, content: "", details: "", tags: ["腿部"], measurements: [{ name: "腿部 · 重量", value: 10, unit: "kg" }, { name: "腿部 · 组数", value: 4, unit: "组" }] };
+  const walk = { id: "walk", project: "步行", minutes: 45, content: "", details: "", tags: ["走路"], measurements: [{ name: "走路 · 距离", value: 5000, unit: "米" }] };
+  assert.deepEqual(model.detailLines(leg), ["腿部 · 10 kg · 4 组"]);
+  assert.deepEqual(model.detailLines(walk), ["距离 5000 米"]);
+  const written=model.writeRecords("# 日记\n",[leg,walk]);
+  assert.ok(written.includes(">   - 训练选项：腿部\n>     - 重量：10 kg\n>     - 组数：4 组"));
+  assert.deepEqual(model.readRecords(written),[leg,walk]);
+  const edited=written.replace("重量：10 kg","重量：15 kg");
+  assert.equal(model.readRecords(edited)[0].measurements[0].value,15);
+  const plain=written.replace(/<!-- daily-life-log:exercise:.*? -->/g,"");
+  assert.equal(model.readRecords(plain)[1].measurements[0].value,5000);
+});
+
+test("运动隐藏 JSON 不重复保存详细正文，完整数据和同项目同分钟记录 ID 保留",()=>{
+ const first={...training("first"),content:"私人备注一",details:"",tags:["腿部"],measurements:[{name:"腿部 · 重量",unit:"kg",value:10}]};
+ const second={...first,id:"second",content:"私人备注二",measurements:[{name:"腿部 · 重量",unit:"kg",value:20}]};
+ const markdown=model.writeRecords("",[first,second]);
+ const data=JSON.parse(markdown.match(/<!-- daily-life-log:exercise:data (.*?) -->/)[1]);
+ assert.equal(data.version,2);
+ assert.equal(data.records[0].content,"");
+ assert.equal(data.records[0].measurements,undefined);
+ assert.equal(data.records[0].tags,undefined);
+ assert.ok(data.records[0].sig);
+ assert.deepEqual(model.readRecords(markdown),[first,second]);
+ const one=markdown.replace(/> - \*\*泰拳\*\* · 60 分钟[\s\S]*?(?=> - \*\*泰拳\*\* · 60 分钟)/,"");
+ assert.deepEqual(model.readRecords(one),[second]);
+ const legacy=markdown.replace(/<!-- daily-life-log:exercise:data .*? -->/,"<!-- daily-life-log:exercise:data "+JSON.stringify({version:2,records:[first,second]})+" -->");
+ assert.deepEqual(model.readRecords(legacy),[first,second]);
+});
+
+test("删除整块可见运动内容后，残留隐藏数据不会恢复已删除训练",()=>{
+ const raw=model.writeRecords("",[training()]);
+ const footer=raw.slice(raw.indexOf("<!-- daily-life-log:exercise:data"));
+ assert.deepEqual(model.readRecords(footer),[]);
+ const next=training("new");
+ const updated=model.writeRecords(footer,[next]);
+ assert.deepEqual(model.readRecords(updated),[next]);
+ assert.equal((updated.match(/exercise:data/g)||[]).length,1);
 });

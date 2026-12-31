@@ -48,7 +48,7 @@ test("按文件生成计数器，选择内容才出现下一层，数据往返�
   const markdown = model.writeRecords("原有日记\n", [record]);
   assert.deepEqual(model.readRecords(markdown), [record]);
   assert.doesNotThrow(() => model.changeRecord(markdown, record, record));
-  const changed = markdown.replace("指标 步法 · 回合：1 回合", "指标 步法 · 回合：3 回合");
+  const changed = markdown.replace("回合：1 回合", "回合：3 回合");
   assert.equal(model.readRecords(changed)[0].measurements.find((item) => item.name === "步法 · 回合").value, 3);
   assert.throws(() => model.changeRecord(changed, record, record), /外部修改/);
   const removed = markdown.replace(/^>   - 指标 距离：.*\n/m, "");

@@ -673,6 +673,11 @@ test("总结页十条学习记录图表互斥，时长同步，运动饮食使�
   const render = () => { const root = new Element(); plugin.renderSummary(root); return root; };
   const collect = (el, predicate) => [ ...(predicate(el) ? [el] : []), ...el.children.flatMap((child) => collect(child, predicate)) ];
   let root = render();
+  const header = root.find(el=>el.options.cls==="time-list-review-header");
+  const right=header.find(el=>el.options.cls==="time-list-review-header-right");
+  assert.equal(right.children[0].options.cls,"time-list-review-controls");
+  assert.equal(right.children[0].children[1].options.text,"/");
+  assert.equal(right.children[1].options.cls,"time-list-review-weekday");
   assert.equal(collect(root, (el) => el.options.cls === "time-list-review-task").length, 10);
   assert.ok(root.find((el) => el.options.cls === "time-list-review-ring"));
   assert.equal(root.find((el) => el.options.cls === "time-list-review-track"), undefined);
@@ -809,4 +814,31 @@ test("喝水和排便一键记录、自动时间、撤销和补记日期准确�
   assert.deepEqual(plain(plugin.getLifeRecord(past).bowelTimes), [""]);
   assert.equal(plugin.getLifeRecord(date).bowelTimes.length, 1);
   assert.deepEqual(plain(h.parseLifeRecordBlock(h.buildLifeRecordBlock(plugin.getLifeRecord(past), past), past)), plain(plugin.getLifeRecord(past)));
+});
+
+test("总结区分缺失热量、明确为零、读取消费失败和无消费记录",()=>{
+ const plugin=new Plugin(),root=new Element();
+ plugin.renderSummaryMeals(root,h.normalizeLifeRecord({meals:{breakfast:{source:"home"},lunch:{source:"canteen",calories:0}}}));
+ assert.ok(root.find(el=>el.options.text==="0 kcal"));
+ assert.ok(root.find(el=>el.options.text==="—"&&el.options.attr?.title==="热量未记录"));
+ const missing=new Element();plugin.renderSummaryExpense(missing,null);assert.ok(missing.find(el=>el.options.text==="—"));
+ const zero=new Element();plugin.renderSummaryExpense(zero,0);assert.ok(zero.find(el=>el.options.text==="¥0.00"));
+ const error=new Element();plugin.renderSummaryExpense(error,null,"bad data");assert.ok(error.find(el=>el.options.text==="读取失败"));
+});
+
+test("顶部日期与导航不受任务页面影响，新建和日期选择只在任务列表前",()=>{
+ const plugin=new Plugin(),root=new Element();root.empty=()=>{root.children=[];};
+ plugin.view={contentEl:root};plugin.settings={};plugin.currentTab="tasks";
+ plugin.state={tasks:[],activePomodoro:null,lifeRecords:{}};plugin.taskDate=h.shiftDateKey(h.todayKey(),-1);
+ plugin.renderSummary=()=>{};plugin.render();
+ let toolbar=root.find(el=>el.options.cls==="time-list-toolbar-card");
+ assert.equal(toolbar.children.length,2);
+ assert.equal(toolbar.find(el=>el.options.attr?.["aria-label"]==="新建任务"),undefined);
+ assert.equal(toolbar.find(el=>el.options.cls==="time-list-date").options.text,h.todayKey());
+ const section=root.find(el=>el.options.cls==="time-list-section time-list-tasks-section");
+ assert.ok(section.children[0].options.cls.includes("time-list-task-date-row"));
+ assert.ok(section.children[0].find(el=>el.options.attr?.["aria-label"]==="新建任务"));
+ plugin.currentTab="summary";plugin.render();
+ toolbar=root.find(el=>el.options.cls==="time-list-toolbar-card");assert.equal(toolbar.children.length,2);
+ assert.equal(root.find(el=>el.options.attr?.["aria-label"]==="新建任务"),undefined);
 });

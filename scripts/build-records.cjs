@@ -8,6 +8,9 @@ const target = path.join(root, "main.js");
 const start = "// BEGIN GENERATED RECORDS PANEL";
 const end = "// END GENERATED RECORDS PANEL";
 const modules = [
+  ["record-date", "recordDate"],
+  ["inline-editor", "inlineRecordEditor"],
+  ["visible-callout", "visibleCallout"],
   ["exercise-config", "exerciseConfig"],
   ["exercise-options", "exerciseOptions"],
   ["exercise-activity", "exerciseActivity"],
@@ -15,6 +18,9 @@ const modules = [
   ["exercise-generated-fields", "exerciseGeneratedFields"],
   ["exercise-fields", "exerciseFields"],
   ["exercise-panel", "exercisePanel"],
+  ["expense-model", "expenseModel"],
+  ["expense-config", "expenseConfig"],
+  ["expense-panel", "expensePanel"],
   ["panel", "recordsPanel"],
 ];
 const bodies = modules.map(([file, name]) => {
