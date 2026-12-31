@@ -20,10 +20,10 @@ function create(section,addIcon=(button)=>button.createSpan({cls:"time-list-hour
       },close(){
         panel.hidden=true;anchor.classList?.remove("is-open","opens-up");button.setAttribute?.("aria-expanded","false");if(openHourPicker===control)openHourPicker=null;
       }};
-      const choose=(value)=>{control.setValue(value);control.close();button.focus?.();return onChange(value);};
+      const choose=(value,event)=>{control.setValue(value);control.close();if(event?.detail===0)button.focus?.({preventScroll:true});return onChange(value);};
       for(const [value,title] of [["",placeholder],...Array.from({length:15},(_,i)=>[pad2(i+7),pad2(i+7)+"时"])]){
         const option=panel.createEl("button",{cls:"time-list-hour-menu-option",text:title,attr:{type:"button","aria-label":label+" "+(value?title:"不指定"),"aria-pressed":"false"}});
-        option.addEventListener("click",()=>choose(value));options.push([value,option]);
+        option.addEventListener("click",event=>choose(value,event));options.push([value,option]);
       }
       const show=()=>{
         openHourPicker?.close();openHourPicker=control;panel.hidden=false;anchor.classList?.add("is-open");button.setAttribute?.("aria-expanded","true");
@@ -33,10 +33,10 @@ function create(section,addIcon=(button)=>button.createSpan({cls:"time-list-hour
       };
       button.addEventListener("click",()=>{if(button.disabled)return;if(openHourPicker===control)control.close();else show();});
       anchor.addEventListener("keydown",event=>{
-        if(event.key==="Escape"){control.close();button.focus?.();return;}
+        if(event.key==="Escape"){control.close();button.focus?.({preventScroll:true});return;}
         if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
         event.preventDefault();if(panel.hidden)show();const current=options.findIndex(([,item])=>item===button.ownerDocument?.activeElement);
-        const index=event.key==="Home"?0:event.key==="End"?options.length-1:Math.max(0,Math.min(options.length-1,current<0?Math.max(0,options.findIndex(([v])=>v===control.value)):current+(event.key==="ArrowDown"?1:-1)));options[index]?.[1].focus?.();
+        const index=event.key==="Home"?0:event.key==="End"?options.length-1:Math.max(0,Math.min(options.length-1,current<0?Math.max(0,options.findIndex(([v])=>v===control.value)):current+(event.key==="ArrowDown"?1:-1)));options[index]?.[1].focus?.({preventScroll:true});
       });
       anchor.addEventListener("focusout",event=>{if(event.relatedTarget&&!anchor.contains(event.relatedTarget))control.close();});
       return control;

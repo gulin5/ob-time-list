@@ -326,15 +326,27 @@ function setupInputModalLayout(contentEl, initialInput) {
   const doc = contentEl.ownerDocument;
   const win = doc.defaultView;
   const viewport = win.visualViewport;
+  const mobile = doc.body?.classList.contains("is-mobile");
+  const initialHeight = Math.max(viewport?.height || 0, win.innerHeight);
   modal?.classList.add("time-list-input-modal");
   const fields = Array.from(contentEl.children).filter((child) => !child.classList.contains("time-list-modal-actions"));
   const body = contentEl.createDiv({ cls: "time-list-modal-body" });
   contentEl.insertBefore(body, contentEl.firstChild);
   fields.forEach((field) => body.appendChild(field));
+  // iOS Obsidian can overlay the keyboard without resizing visualViewport.
+  // Keep mobile actions above the scrollable inputs regardless of that report.
+  if (mobile) {
+    const actions = Array.from(contentEl.children).find(child => child.classList.contains("time-list-modal-actions"));
+    if (actions) contentEl.insertBefore(actions, body);
+  }
   const update = () => {
     const height=Math.min(viewport?.height||win.innerHeight,win.innerHeight);
     const width=Math.min(viewport?.width||win.innerWidth,win.innerWidth);
     modal?.style.setProperty("--time-list-visible-height",height+"px");
+    if (mobile) {
+      const keyboardSafeHeight = Math.min(height, Math.round(initialHeight * 0.52));
+      modal?.style.setProperty("--time-list-keyboard-safe-height",keyboardSafeHeight+"px");
+    }
     modal?.style.setProperty("--time-list-visible-width",width+"px");
     modal?.style.setProperty("--time-list-visible-top",Math.max(0,viewport?.offsetTop||0)+"px");
     modal?.style.setProperty("--time-list-visible-left",Math.max(0,viewport?.offsetLeft||0)+"px");
@@ -352,6 +364,7 @@ function setupInputModalLayout(contentEl, initialInput) {
     if (contentEl.contains(doc.activeElement)) doc.activeElement.blur();
     modal?.classList.remove("time-list-input-modal");
     for(const name of ["height","width","top","left"])modal?.style.removeProperty("--time-list-visible-"+name);
+    modal?.style.removeProperty("--time-list-keyboard-safe-height");
   };
 }
 
@@ -819,13 +832,29 @@ class DailyTimeListPlugin extends Plugin {
     }
 
     const root = this.view.contentEl;
+    // Obsidian mobile can scroll an outer drawer rather than contentEl.
+    // Keep the scroll position for same-page refreshes, not navigation.
+    const page = [this.currentTab, this.currentTab === "records" ? this.recordsTab || "exercise" : this.currentTab === "life" ? this.lifePage || "checkin" : this.currentTab === "calendar" ? this.calendarMetric + ":" + this.calendarPanelMode : ""].join(":");
+    const samePage = this.renderedScrollPage?.root === root && this.renderedScrollPage.page === page;
+    const scrollPositions = [];
+    if (samePage) {
+      for (let el = root; el && el !== root.ownerDocument?.body && el !== root.ownerDocument?.documentElement; el = el.parentElement) {
+        if (Number.isFinite(el.scrollTop) && (el === root || el.scrollTop > 0 || el.scrollHeight > el.clientHeight)) scrollPositions.push([el, Math.max(0, el.scrollTop)]);
+      }
+    }
+    const restoreScroll = () => {
+      for (const [el, top] of scrollPositions) if (el.isConnected !== false && el.scrollTop !== top) el.scrollTop = top;
+    };
+    this.renderedScrollPage = { root, page };
     if (this.currentTab === "records" && this.recordsTab === "expenses" && this.expenseUI?.folder === this.settings.dailyFolder && this.expenseView?.context === this.mealViewContext(this.expenseUI?.date || todayKey()) && root.contains?.(this.expenseView.section)) {
       this.expenseView.sync();
+      restoreScroll();
       return;
     }
     this.expenseView = null;
     if (this.currentTab === "records" && this.recordsTab === "meals" && this.mealView?.context === this.mealViewContext(this.mealDate || todayKey()) && root.contains?.(this.mealView.section)) {
       this.mealView.sync();
+      restoreScroll();
       return;
     }
     this.mealView = null;
@@ -899,6 +928,7 @@ class DailyTimeListPlugin extends Plugin {
     } else {
       this.renderTasks(wrapper);
     }
+    restoreScroll();
   }
 
   renderPomodoro(wrapper) {
@@ -5728,10 +5758,10 @@ function create(section,addIcon=(button)=>button.createSpan({cls:"time-list-hour
       },close(){
         panel.hidden=true;anchor.classList?.remove("is-open","opens-up");button.setAttribute?.("aria-expanded","false");if(openHourPicker===control)openHourPicker=null;
       }};
-      const choose=(value)=>{control.setValue(value);control.close();button.focus?.();return onChange(value);};
+      const choose=(value,event)=>{control.setValue(value);control.close();if(event?.detail===0)button.focus?.({preventScroll:true});return onChange(value);};
       for(const [value,title] of [["",placeholder],...Array.from({length:15},(_,i)=>[pad2(i+7),pad2(i+7)+"时"])]){
         const option=panel.createEl("button",{cls:"time-list-hour-menu-option",text:title,attr:{type:"button","aria-label":label+" "+(value?title:"不指定"),"aria-pressed":"false"}});
-        option.addEventListener("click",()=>choose(value));options.push([value,option]);
+        option.addEventListener("click",event=>choose(value,event));options.push([value,option]);
       }
       const show=()=>{
         openHourPicker?.close();openHourPicker=control;panel.hidden=false;anchor.classList?.add("is-open");button.setAttribute?.("aria-expanded","true");
@@ -5741,10 +5771,10 @@ function create(section,addIcon=(button)=>button.createSpan({cls:"time-list-hour
       };
       button.addEventListener("click",()=>{if(button.disabled)return;if(openHourPicker===control)control.close();else show();});
       anchor.addEventListener("keydown",event=>{
-        if(event.key==="Escape"){control.close();button.focus?.();return;}
+        if(event.key==="Escape"){control.close();button.focus?.({preventScroll:true});return;}
         if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
         event.preventDefault();if(panel.hidden)show();const current=options.findIndex(([,item])=>item===button.ownerDocument?.activeElement);
-        const index=event.key==="Home"?0:event.key==="End"?options.length-1:Math.max(0,Math.min(options.length-1,current<0?Math.max(0,options.findIndex(([v])=>v===control.value)):current+(event.key==="ArrowDown"?1:-1)));options[index]?.[1].focus?.();
+        const index=event.key==="Home"?0:event.key==="End"?options.length-1:Math.max(0,Math.min(options.length-1,current<0?Math.max(0,options.findIndex(([v])=>v===control.value)):current+(event.key==="ArrowDown"?1:-1)));options[index]?.[1].focus?.({preventScroll:true});
       });
       anchor.addEventListener("focusout",event=>{if(event.relatedTarget&&!anchor.contains(event.relatedTarget))control.close();});
       return control;

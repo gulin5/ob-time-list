@@ -910,9 +910,10 @@ test("所有输入弹窗共用的视觉窗口监听随手机键盘变化并清�
  const content={ownerDocument:doc,children:[field,footer],closest:()=>modal,createDiv:()=>({appendChild(){}}),insertBefore(){},contains:()=>false};
  const cleanup=h.setupInputModalLayout(content,{focus:opts=>focusedWith=opts});
  assert.equal(props.get("--time-list-visible-height"),"850px");
+ assert.equal(props.get("--time-list-keyboard-safe-height"),"442px");
  assert.equal(focusedWith.preventScroll,true);assert.ok(classes.has("time-list-input-modal"));
  viewport.height=420;viewport.offsetTop=45;listeners.get("resize")();
- assert.equal(props.get("--time-list-visible-height"),"420px");assert.equal(props.get("--time-list-visible-top"),"45px");assert.equal(props.get("--time-list-visible-width"),"393px");
+ assert.equal(props.get("--time-list-visible-height"),"420px");assert.equal(props.get("--time-list-keyboard-safe-height"),"420px");assert.equal(props.get("--time-list-visible-top"),"45px");assert.equal(props.get("--time-list-visible-width"),"393px");
  viewport.height=850;viewport.offsetTop=0;listeners.get("scroll")();assert.equal(props.get("--time-list-visible-top"),"0px");
  cleanup();assert.equal(props.size,0);assert.equal(listeners.size,0);assert.equal(winListeners.size,0);assert.equal(classes.size,0);
 });
@@ -961,4 +962,34 @@ test("今日轨迹点击跳到同一天对应记录，跨日睡眠与旧学习�
  await p.openTrajectoryRecord({kind:"happy",date:old},old);assert.equal(p.currentTab,"diary");assert.equal(p.diaryDate,old);
  p.state={lifeRecords:{[old]:h.normalizeLifeRecord({meals:{breakfast:{source:"home"}}})}};p.calendarNoteCache=new Map();
  const root=new Element();p.renderSummaryTimeline(root,old,{embedded:true});await root.find(e=>e.options.attr?.["aria-label"]==="查看 早餐 "+old).events.click();assert.equal(p.recordsTab,"meals");assert.equal(p.mealDate,old);
+});
+
+test("同一面板多次刷新保持手机滚动位置，切换面板不恢复旧位置", () => {
+  const plugin = new Plugin(), root = new Element();
+  const drawer = { scrollTop: 0, scrollHeight: 1200, clientHeight: 500, parentElement: null };
+  root.parentElement = drawer; root.scrollTop = 0;
+  root.empty = () => { root.children = []; root.scrollTop = 0; drawer.scrollTop = 0; };
+  plugin.view = { contentEl: root };
+  plugin.settings = {}; plugin.state = {}; plugin.currentTab = "life";
+  plugin.renderLife = () => {}; plugin.renderTasks = () => {};
+  plugin.render();
+  for (const [inner, outer] of [[250, 620], [280, 710]]) {
+    root.scrollTop = inner; drawer.scrollTop = outer;
+    plugin.render();
+    assert.equal(root.scrollTop, inner); assert.equal(drawer.scrollTop, outer);
+  }
+  plugin.currentTab = "tasks"; plugin.render();
+  assert.equal(root.scrollTop, 0); assert.equal(drawer.scrollTop, 0);
+});
+
+test("选择小时不会在触屏强制焦点，键盘操作保留焦点但不滚动页面", () => {
+  const picker = require("../features/records/record-hour-picker");
+  const root = new Element(), focused = [], selected = [];
+  const control = picker.create(root)(root, "午餐", "时间", value => selected.push(value));
+  control.button.focus = options => focused.push(options);
+  const option = root.find(el => el.options.attr?.["aria-label"] === "午餐 12时");
+  option.events.click({ detail: 1 });
+  assert.deepEqual(selected, ["12"]); assert.deepEqual(focused, []);
+  option.events.click({ detail: 0 });
+  assert.deepEqual(focused, [{ preventScroll: true }]);
 });
