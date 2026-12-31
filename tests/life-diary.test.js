@@ -13,7 +13,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
-module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, hideMobileInputModal, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
+module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, hideMobileInputModal, InputModal, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -904,20 +904,24 @@ test("所有输入弹窗共用的视觉窗口监听随手机键盘变化并清�
  const viewport={height:850,width:393,offsetTop:0,offsetLeft:0,addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)};
  let focusedWith;
  const win={visualViewport:viewport,innerHeight:850,innerWidth:393,addEventListener:(name,fn)=>winListeners.set(name,fn),removeEventListener:name=>winListeners.delete(name),setTimeout:fn=>{fn();return 1;},clearTimeout(){}};
- const modal={style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)},classList:{add:key=>classes.add(key),remove:key=>classes.delete(key)}};
+ const closeListeners=new Map();let selector="";
+ const closeButton={addEventListener:(name,fn)=>closeListeners.set(name,fn),removeEventListener:name=>closeListeners.delete(name)};
+ const modal={style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)},classList:{add:key=>classes.add(key),remove:key=>classes.delete(key)},querySelector:s=>{selector=s;return closeButton;}};
  const field={classList:{contains:()=>false}},footer={classList:{contains:key=>key==="time-list-modal-actions"}};
  const doc={defaultView:win,body:{classList:{contains:key=>key==="is-mobile"}}};
  const inserted=[];
  const content={ownerDocument:doc,children:[field,footer],closest:()=>modal,createDiv:()=>({appendChild(){}}),insertBefore(child){inserted.push(child);},contains:()=>false};
  const cleanup=h.setupInputModalLayout(content,{focus:opts=>focusedWith=opts});
  assert.equal(inserted.length,1);assert.notEqual(inserted[0],footer);
+ assert.match(selector,/\.modal-header-button/);assert.ok(closeListeners.has("click"));
+ assert.equal(h.InputModal.prototype.canAnimate(),false);
  assert.equal(props.get("--time-list-visible-height"),"850px");
  assert.equal(props.get("--time-list-keyboard-safe-height"),"442px");
  assert.equal(focusedWith.preventScroll,true);assert.ok(classes.has("time-list-input-modal"));
  viewport.height=420;viewport.offsetTop=45;listeners.get("resize")();
  assert.equal(props.get("--time-list-visible-height"),"420px");assert.equal(props.get("--time-list-keyboard-safe-height"),"420px");assert.equal(props.get("--time-list-visible-top"),"45px");assert.equal(props.get("--time-list-visible-width"),"393px");
  viewport.height=850;viewport.offsetTop=0;listeners.get("scroll")();assert.equal(props.get("--time-list-visible-top"),"0px");
- cleanup();assert.equal(props.size,0);assert.equal(listeners.size,0);assert.equal(winListeners.size,0);assert.equal(classes.size,0);
+ cleanup();assert.equal(props.size,0);assert.equal(listeners.size,0);assert.equal(winListeners.size,0);assert.equal(classes.size,0);assert.equal(closeListeners.size,0);
 });
 
 test("新建任务和共用导航图标只保留一个无障碍提示",()=>{

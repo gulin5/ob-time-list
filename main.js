@@ -194,6 +194,8 @@ function hideMobileInputModal(contentEl) {
 }
 
 class InputModal extends Modal {
+  // Obsidian 1.16 animates mobile modals in JavaScript, not only via CSS.
+  canAnimate() { return false; }
   close() { hideMobileInputModal(this.contentEl); return super.close(); }
 }
 
@@ -348,10 +350,10 @@ function setupInputModalLayout(contentEl, initialInput) {
   modal?.classList.remove("time-list-input-modal-closing");
   modal?.classList.add("time-list-input-modal");
   const container = modal?.closest?.(".modal-container");
-  const closeButton = modal?.querySelector?.(".modal-close-button");
+  const closeButton = modal?.querySelector?.(".modal-header-button:not(.mod-start):not(.mod-cta), .modal-close-button");
   const hideOnCloseClick = () => hideMobileInputModal(contentEl);
   const keepInputFocus = (event) => {
-    if (event.pointerType === "touch" && event.target?.closest?.("button, .modal-close-button")) event.preventDefault();
+    if (event.pointerType === "touch" && event.target?.closest?.("button, .modal-header-button, .modal-close-button")) event.preventDefault();
   };
   if (mobile) {
     container?.classList.remove("time-list-input-modal-closing");
@@ -1853,7 +1855,6 @@ class DailyTimeListPlugin extends Plugin {
       button.disabled = day.future;
       button.addEventListener("click", () => this.selectLifeDate(day.date, true));
     }
-    calendar.createDiv({ cls: "time-list-life-chart-note", text: "表情为当天情绪，● 为其他打卡 · 点击日期补记" });
     const rows = [
       { label: "运动", count: summary.exerciseDays },
       { label: "泡脚", count: summary.footBathDays },
