@@ -29,7 +29,7 @@ const TASK_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
 const DIARY_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
 const LIFE_MEALS = [["breakfast", "早餐"], ["lunch", "午餐"], ["dinner", "晚餐"]];
 const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
-const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
+const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["lowVeg", "蔬菜不足"], ["lowProtein", "蛋白质不足"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
 const LIFE_MEAL_SUMMARY = [["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"]];
 const LIFE_LEVEL_SUMMARY = [["high", "高"], ["medium", "中"], ["low", "低"]];
 const LIFE_ENERGY_LEVELS = [["exhausted", "耗尽", "battery", 1], ["reduced", "偏低", "battery-low", 2], ["average", "正常", "battery-medium", 3], ["good", "较好", "battery-full", 4], ["full", "充沛", "battery-charging", 5]];
@@ -575,6 +575,11 @@ class DailyTimeListPlugin extends Plugin {
     }
 
     const root = this.view.contentEl;
+    if (this.currentTab === "records" && this.recordsTab === "meals" && this.mealView?.context === this.mealViewContext(this.mealDate || todayKey()) && root.contains?.(this.mealView.section)) {
+      this.mealView.sync();
+      return;
+    }
+    this.mealView = null;
     root.empty();
 
     const wrapper = root.createDiv({ cls: "time-list-root" });
@@ -1118,7 +1123,7 @@ class DailyTimeListPlugin extends Plugin {
     const lifeKey = this.diaryDraftKey(date);
     const head = checkin.createDiv({ cls: "time-list-life-heading" });
     const saved = !draft && this.lifeSavedFeedback?.key === lifeKey && this.lifeSavedFeedback.until > Date.now();
-    if (draft || saved) {
+    if (kind !== "饮食" && (draft || saved)) {
       const status = head.createDiv({ cls: `time-list-life-save-status${draft?.error ? " is-error" : saved ? " is-saved" : ""}`, attr: { role: "status", "aria-live": "polite" } });
       appendInlineIcon(status, draft?.error ? "circle-alert" : draft?.saving ? "loader-circle" : "circle-check");
       status.createSpan({ text: draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : "已记录" });
@@ -1134,51 +1139,156 @@ class DailyTimeListPlugin extends Plugin {
     nextDay.disabled = date >= today;
     dateNav.createEl("button", { text: "昨天", attr: { type: "button", "aria-label": "补记昨天" } }).addEventListener("click", () => selectDate(shiftDateKey(todayKey(), -1)));
     dateNav.createEl("button", { text: "今天", attr: { type: "button", "aria-label": `回到今天${kind}` } }).addEventListener("click", () => selectDate(todayKey()));
+    return head;
+  }
+
+
+  mealViewContext(date) {
+    const active = this.state.activePomodoro;
+    return JSON.stringify([todayKey(), date, this.settings.dailyFolder, this.settings.habitFile, this.fileReadError, active?.taskId, active?.startedAt]);
+  }
+
+  getPreviousMeal(date, key) {
+    const older = Object.keys(this.state.lifeRecords || {}).filter((day) => day < date).sort().reverse();
+    for (const day of older) {
+      const meal = this.getLifeRecord(day).meals[key];
+      if (meal.source && meal.source !== "skip") return meal;
+    }
+    return null;
   }
 
   renderMealRecords(parent) {
     const today = todayKey();
     const date = this.mealDate || today;
     const lifeKey = this.diaryDraftKey(date);
-    const draft = this.lifeDrafts.get(lifeKey);
-    const record = draft || this.getLifeRecord(date);
+    const getRecord = () => this.lifeDrafts.get(lifeKey) || this.getLifeRecord(date);
     const section = parent.createDiv({ cls: "time-list-life-section time-list-meals-section" });
     const checkin = section.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
-    this.renderLifeEntryHeader(checkin, date, draft, (value) => {
+    const head = this.renderLifeEntryHeader(checkin, date, null, (value) => {
       if (!isValidLifeDate(value) || value > todayKey()) return false;
       this.mealDate = value === todayKey() ? "" : value;
       this.render();
       return true;
     }, "饮食");
-    const update = (change) => this.updateLifeCheckin(date, change);
-    const meals = checkin.createDiv({ cls: "time-list-life-meals" });
-    LIFE_MEALS.forEach(([key, label]) => {
-      const meal = record.meals[key];
-      const row = meals.createDiv({ cls: "time-list-life-meal" });
-      this.renderLifeChoices(row, label, meal.source, LIFE_MEAL_SOURCES.filter(([value]) => value), (value) => update((next) => {
-        next.meals[key].source = value;
-        if (!value || value === "skip") { next.meals[key].quality = ""; delete next.meals[key].calories; }
-      }));
-      if (meal.source && meal.source !== "skip") {
-        const quality = row.createDiv({ cls: "time-list-life-meal-quality" });
-        this.renderLifeChoices(quality, `${label}感受`, meal.quality, LIFE_MEAL_QUALITIES.filter(([value]) => value), (value) => update((next) => { next.meals[key].quality = value; }));
-        const energy = row.createEl("label", { cls: "time-list-meal-calories" });
-        energy.createSpan({ text: "热量（选填）" });
-        const kcal = energy.createEl("input", { attr: { type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: "—", "aria-label": label + "热量" } });
-        kcal.value = meal.calories ?? "";
-        energy.createSpan({ text: "kcal" });
-        kcal.addEventListener("change", () => {
-          const value = normalizeMealCalories(kcal.value);
-          if (String(kcal.value).trim() && value === undefined) { kcal.value = meal.calories ?? ""; notice("热量需为非负数字"); return; }
-          return update((next) => { if (value === undefined) delete next.meals[key].calories; else next.meals[key].calories = value; });
-        });
-      }
+    const status = head.createSpan({ cls: "time-list-meal-status", attr: { role: "status", "aria-live": "polite" } });
+    const retry = head.createEl("button", { text: "重试", cls: "time-list-meal-retry", attr: { type: "button", "aria-label": "重试保存饮食" } });
+    retry.addEventListener("click", () => {
+      const draft = this.lifeDrafts.get(lifeKey);
+      return draft?.error ? this.saveLifeCheckin(date, lifeKey, draft) : undefined;
     });
-
-    if (draft?.error) {
-      const error = checkin.createDiv({ cls: "time-list-life-error", attr: { role: "alert" }, text: `未保存：${draft.error}` });
-      error.createEl("button", { text: "重试保存" }).addEventListener("click", () => this.saveLifeCheckin(date, lifeKey, draft));
+    const meals = checkin.createDiv({ cls: "time-list-life-meals" });
+    const controls = [];
+    const update = async (change) => {
+      const pending = this.updateLifeCheckin(date, change);
+      sync();
+      try { await pending; } finally { sync(); }
+    };
+    for (const [key, label] of LIFE_MEALS) {
+      const row = meals.createDiv({ cls: "time-list-life-meal time-list-meal-fixed", attr: { role: "group", "aria-label": label } });
+      const heading = row.createDiv({ cls: "time-list-meal-heading" });
+      heading.createEl("strong", { text: label });
+      const repeat = heading.createEl("button", { cls: "time-list-meal-repeat", text: "同上次", attr: { type: "button", "aria-label": label + "同上次" } });
+      repeat.addEventListener("click", () => {
+        const previous = this.getPreviousMeal(date, key);
+        if (previous) return update((next) => { next.meals[key] = { ...previous }; });
+      });
+      const group = (name, options, field, onChange) => {
+        const line = row.createDiv({ cls: "time-list-meal-choice-line", attr: { role: "group", "aria-label": name } });
+        const buttons = line.createDiv({ cls: "time-list-life-chips" });
+        return options.filter(([value]) => value).map(([value, title]) => {
+          const active = getRecord().meals[key][field] === value;
+          const button = this.renderLifeChip(buttons, title, active, () => onChange(value));
+          return [value, button];
+        });
+      };
+      const sourceButtons = group(label + "来源", LIFE_MEAL_SOURCES, "source", (value) => update((next) => {
+        const meal = next.meals[key];
+        meal.source = meal.source === value ? "" : value;
+        if (!meal.source || meal.source === "skip") { meal.quality = ""; delete meal.calories; delete meal.food; }
+      }));
+      const qualityButtons = group(label + "感受", LIFE_MEAL_QUALITIES, "quality", (value) => {
+        const meal = getRecord().meals[key];
+        if (!meal.source || meal.source === "skip") return;
+        return update((next) => { next.meals[key].quality = next.meals[key].quality === value ? "" : value; });
+      });
+      const optional = row.createDiv({ cls: "time-list-meal-optional" });
+      const food = optional.createEl("input", { attr: { type: "text", placeholder: "吃了什么（选填）", "aria-label": label + "内容" } });
+      const energy = optional.createDiv({ cls: "time-list-meal-calorie-field" });
+      const kcal = energy.createEl("input", { attr: { type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: "—", "aria-label": label + "热量" } });
+      energy.createSpan({ text: "kcal" });
+      food.addEventListener("change", () => {
+        const value = normalizeMealFood(food.value);
+        if (!getRecord().meals[key].source || getRecord().meals[key].source === "skip") return;
+        return update((next) => { if (value) next.meals[key].food = value; else delete next.meals[key].food; });
+      });
+      kcal.addEventListener("change", () => {
+        const value = normalizeMealCalories(kcal.value);
+        const meal = getRecord().meals[key];
+        if (!meal.source || meal.source === "skip") return;
+        if (String(kcal.value).trim() && value === undefined) { kcal.value = meal.calories ?? ""; notice("热量需为非负数字"); return; }
+        return update((next) => { if (value === undefined) delete next.meals[key].calories; else next.meals[key].calories = value; });
+      });
+      controls.push({ key, repeat, sourceButtons, qualityButtons, food, kcal });
     }
+
+    const health = checkin.createDiv({ cls: "time-list-meal-health" });
+    const water = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "喝水" } });
+    const waterHead = water.createDiv({ cls: "time-list-meal-heading" });
+    waterHead.createEl("strong", { text: "喝水" });
+    const waterTotal = waterHead.createSpan({ cls: "time-list-meal-health-total" });
+    const waterActions = water.createDiv({ cls: "time-list-meal-health-actions" });
+    for (const ml of [200, 250, 500]) {
+      waterActions.createEl("button", { cls: "time-list-meal-health-button", text: "+" + ml + " mL", attr: { type: "button", "aria-label": "喝水 " + ml + " mL" } }).addEventListener("click", () => update((next) => {
+        next.waterEntries.push({ ml, time: dailyEntryTime(date) });
+      }));
+    }
+    const undoWater = waterActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次喝水", title: "撤销上次喝水" } });
+    appendInlineIcon(undoWater, "undo-2");
+    undoWater.addEventListener("click", () => { if (getRecord().waterEntries.length) return update((next) => { next.waterEntries.pop(); }); });
+    const bowel = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "排便" } });
+    const bowelHead = bowel.createDiv({ cls: "time-list-meal-heading" });
+    bowelHead.createEl("strong", { text: "排便" });
+    const bowelTotal = bowelHead.createSpan({ cls: "time-list-meal-health-total" });
+    const bowelActions = bowel.createDiv({ cls: "time-list-meal-health-actions" });
+    bowelActions.createEl("button", { cls: "time-list-meal-health-button", text: "记录一次", attr: { type: "button", "aria-label": "记录一次排便" } }).addEventListener("click", () => update((next) => { next.bowelTimes.push(dailyEntryTime(date)); }));
+    const undoBowel = bowelActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次排便", title: "撤销上次排便" } });
+    appendInlineIcon(undoBowel, "undo-2");
+    undoBowel.addEventListener("click", () => { if (getRecord().bowelTimes.length) return update((next) => { next.bowelTimes.pop(); }); });
+
+    const sync = () => {
+      const record = getRecord();
+      const draft = this.lifeDrafts.get(lifeKey);
+      waterTotal.setText(record.waterEntries.reduce((sum, item) => sum + item.ml, 0) + " mL");
+      bowelTotal.setText(record.bowelTimes.length + " 次");
+      undoWater.disabled = !record.waterEntries.length;
+      undoBowel.disabled = !record.bowelTimes.length;
+      const saved = !draft && this.lifeSavedFeedback?.key === lifeKey;
+      status.setText(draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : saved ? "已记录" : "");
+      status.setAttribute?.("title", draft?.error || "");
+      retry.disabled = !draft?.error;
+      retry.style?.setProperty("visibility", draft?.error ? "visible" : "hidden");
+      for (const item of controls) {
+        const meal = record.meals[item.key];
+        const enabled = Boolean(meal.source && meal.source !== "skip");
+        for (const [values, selected, enabledGroup] of [[item.sourceButtons, meal.source, true], [item.qualityButtons, meal.quality, enabled]]) {
+          for (const [value, button] of values) {
+            const active = value === selected;
+            button.classList?.toggle("is-active", active);
+            button.setAttribute?.("aria-pressed", String(active));
+            button.disabled = !enabledGroup;
+          }
+        }
+        const previous = this.getPreviousMeal(date, item.key);
+        item.repeat.disabled = !previous;
+        item.repeat.setAttribute?.("title", previous ? [lifeMealSourceText(previous.source), lifeMealQualityText(previous.quality), previous.food, previous.calories === undefined ? "" : previous.calories + " kcal"].filter(Boolean).join(" · ") : "暂无可沿用的历史记录");
+        item.food.disabled = item.kcal.disabled = !enabled;
+        // Never overwrite a field while the user is typing. The native change event saves it on blur.
+        if (item.food.ownerDocument?.activeElement !== item.food) item.food.value = meal.food || "";
+        if (item.kcal.ownerDocument?.activeElement !== item.kcal) item.kcal.value = meal.calories ?? "";
+      }
+    };
+    this.mealView = { section, context: this.mealViewContext(date), sync };
+    sync();
   }
 
   selectLifeDate(date, reveal = false) {
@@ -1441,6 +1551,7 @@ class DailyTimeListPlugin extends Plugin {
     this.lifeSavedFeedbackTimer = globalThis.setTimeout?.(() => {
       if (this.lifeSavedFeedback !== feedback) return;
       this.lifeSavedFeedback = null;
+      if (this.currentTab === "records" && this.recordsTab === "meals" && this.mealView) this.mealView.sync();
       // Update only the status so the timeout never interrupts a click or typing.
       const status = this.view?.contentEl.querySelector(".time-list-life-save-status.is-saved");
       if (!status) return;
@@ -3595,6 +3706,8 @@ function normalizeLifeRecord(record = {}) {
     energyLevel: LIFE_ENERGY_LEVELS.some(([key]) => key === record?.energyLevel) ? record.energyLevel : "",
     mood: LIFE_MOOD_OPTIONS.some(([key]) => key === record?.mood) ? record.mood : "",
     emotions: normalizeLifeEmotions(record?.emotions),
+    waterEntries: normalizeWaterEntries(record?.waterEntries),
+    bowelTimes: normalizeBowelTimes(record?.bowelTimes),
     exercise: {
       type: String(record?.exercise?.type || "").replace(/[\r\n]+/g, " ").trim(),
       minutes: Number.isFinite(Number(record?.exercise?.minutes)) ? Math.max(0, Math.min(1440, Math.round(Number(record.exercise.minutes)))) : 0,
@@ -3606,10 +3719,27 @@ function normalizeLifeRecord(record = {}) {
         source: sources.has(meal.source) ? meal.source : "",
         quality: qualities.has(meal.quality) ? meal.quality : "",
         ...(sources.has(meal.source) && meal.source && meal.source !== "skip" && normalizeMealCalories(meal.calories) !== undefined ? { calories: normalizeMealCalories(meal.calories) } : {}),
+        ...(sources.has(meal.source) && meal.source && meal.source !== "skip" && normalizeMealFood(meal.food) ? { food: normalizeMealFood(meal.food) } : {}),
       }];
     })),
   };
 }
+
+function normalizeEntryTime(value) { return typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : ""; }
+function dailyEntryTime(date) {
+  if (date !== todayKey()) return "";
+  const now = new Date();
+  return String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+}
+function normalizeWaterEntries(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item) => item && Number.isSafeInteger(item.ml) && item.ml > 0)
+    .map((item) => ({ ml: item.ml, time: normalizeEntryTime(item.time) }));
+}
+function normalizeBowelTimes(value) {
+  return (Array.isArray(value) ? value : []).filter((item) => typeof item === "string" && (item === "" || normalizeEntryTime(item))).map(normalizeEntryTime);
+}
+function normalizeMealFood(value) { return typeof value === "string" ? value.replace(/[\r\n]+/g, " ").trim() : ""; }
 
 function normalizeMealCalories(value) {
   if (value === null || value === undefined || String(value).trim() === "") return undefined;
@@ -3629,7 +3759,7 @@ function normalizeLifeTime(value) {
 
 function hasLifeRecord(record) {
   const normalized = normalizeLifeRecord(record);
-  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
+  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.waterEntries.length || normalized.bowelTimes.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
     const meal = normalized.meals[key];
     return meal.source || meal.quality;
   }));
@@ -3669,8 +3799,11 @@ function buildLifeRecordBlock(record, date) {
     if (meal.source || meal.quality) {
       lines.push(`> ${label}：${lifeMealSourceText(meal.source)}${meal.quality ? `（${lifeMealQualityText(meal.quality)}）` : ""}`);
       if (meal.calories !== undefined) lines.push(`> ${label}热量：${meal.calories} kcal`);
+      if (meal.food) lines.push(`> ${label}内容：${meal.food}`);
     }
   });
+  if (normalized.waterEntries.length) lines.push("> 饮水记录：" + normalized.waterEntries.map((item) => item.ml + " mL" + (item.time ? "@" + item.time : "")).join("、"));
+  if (normalized.bowelTimes.length) lines.push("> 排便记录：" + normalized.bowelTimes.map((time) => time || "未记时间").join("、"));
   if (normalized.exercise.type) lines.push(`> 运动项目：${normalized.exercise.type}`);
   if (normalized.exercise.minutes) lines.push(`> 运动时长：${normalized.exercise.minutes} 分钟`);
   if (normalized.exercise.note) lines.push(`> 运动备注：${normalized.exercise.note}`);
@@ -3699,8 +3832,9 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     const value = valueOf(label);
     meals[key] = {
       source: { "自己做饭": "home", "食堂": "canteen", "点外卖": "takeout", "外出吃": "out", "未吃": "skip" }[value.replace(/（.*$/, "")] || "",
-      quality: value.includes("均衡") ? "balanced" : value.includes("偏油/重口") ? "heavy" : value.includes("随便应付") ? "quick" : "",
+      quality: LIFE_MEAL_QUALITIES.find(([key, label]) => key && value.includes(label))?.[0] || "",
       calories: normalizeMealCalories(exerciseValueOf(label + "热量").replace(/\s*kcal$/i, "")),
+      food: exerciseValueOf(label + "内容"),
     };
   });
   return normalizeLifeRecord({
@@ -3722,6 +3856,11 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
       note: exerciseValueOf("运动备注"),
     },
     meals,
+    waterEntries: exerciseValueOf("饮水记录").split("、").map((item) => {
+      const match = /^(\d+)\s*mL(?:@((?:[01]\d|2[0-3]):[0-5]\d))?$/.exec(item.trim());
+      return match ? { ml: Number(match[1]), time: match[2] || "" } : null;
+    }).filter(Boolean),
+    bowelTimes: exerciseValueOf("排便记录").split("、").filter(Boolean).map((time) => time === "未记时间" ? "" : time),
   });
 }
 
@@ -3834,7 +3973,7 @@ function buildLifeSummary(records, month = "") {
   const normalizedRecords = normalizeLifeRecordList(records);
   const visibleRecords = normalizedRecords.filter((record) => isDateInMonth(record.date, month));
   const mealCounts = { home: 0, canteen: 0, takeout: 0, out: 0, skip: 0 };
-  const mealQualityCounts = { balanced: 0, heavy: 0, quick: 0 };
+  const mealQualityCounts = Object.fromEntries(LIFE_MEAL_QUALITIES.filter(([key]) => key).map(([key]) => [key, 0]));
   const mealSlotCounts = { breakfast: 0, lunch: 0, dinner: 0 };
   const energyStateDates = Object.fromEntries(LIFE_ENERGY_STATES.map(([key]) => [key, new Set()]));
   const energyStateDays = new Set();
@@ -3918,7 +4057,7 @@ function buildLifeSummary(records, month = "") {
     }
   });
   const trackedMeals = mealCounts.home + mealCounts.canteen + mealCounts.takeout + mealCounts.out + mealCounts.skip;
-  const trackedMealQualities = mealQualityCounts.balanced + mealQualityCounts.heavy + mealQualityCounts.quick;
+  const trackedMealQualities = Object.values(mealQualityCounts).reduce((sum, count) => sum + count, 0);
   return {
     recordDays: visibleRecords.length,
     exerciseDays: visibleRecords.filter(isLifeExerciseDone).length,
@@ -4030,7 +4169,7 @@ function lifeMealSourceText(value) {
 }
 
 function lifeMealQualityText(value) {
-  return ({ balanced: "均衡", heavy: "偏油/重口", quick: "随便应付" })[value] || "";
+  return LIFE_MEAL_QUALITIES.find(([key]) => key && key === value)?.[1] || "";
 }
 
 function createSelect(parent, value, options) {
