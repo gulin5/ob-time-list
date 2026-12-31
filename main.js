@@ -845,7 +845,7 @@ class DailyTimeListPlugin extends Plugin {
     this.timerHandle = window.setInterval(() => {
       if (this.expenseRunDate !== todayKey()) { this.expenseRunDate = todayKey(); void this.generateRecurringExpenses(); }
       if (this.state.activePomodoro) {
-        if (this.currentTab === "life" || this.currentTab === "diary" || this.currentTab === "records") {
+        if (this.currentTab === "life" || this.currentTab === "diary" || this.currentTab === "records" || this.currentTab === "summary") {
           const clock = this.view?.contentEl.querySelector(".time-list-timer-clock");
           if (clock) clock.setText(formatClock(getActiveElapsedMs(this.state.activePomodoro)));
           return;

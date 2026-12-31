@@ -1967,6 +1967,16 @@
 
 /* Daily review: compact shareable report, using the active Obsidian theme. */
 .time-list-summary-section { container-type:inline-size; }
+/* A long review must grow past the viewport rather than shrink and clip.
+   Let the Obsidian view/drawer own vertical scrolling. */
+.is-mobile .time-list-root:has(> .time-list-summary-section) {
+  height: auto;
+  min-height: 100%;
+}
+.is-mobile .time-list-summary-section,
+.is-mobile .time-list-summary-section > .time-list-daily-review {
+  flex-shrink: 0;
+}
 .time-list-review-controls { display:flex; justify-content:flex-end; align-items:center; gap:5px; font-size:10px; letter-spacing:.1em; color:var(--text-muted); }
 .time-list-review-switch-divider { color:var(--text-muted); font-size:10px; opacity:.8; }
 .time-list-review-header-right { display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; gap:2px; flex-shrink:0; }

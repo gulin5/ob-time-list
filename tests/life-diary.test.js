@@ -1043,3 +1043,28 @@ test("日记保存与后台刷新保持原输入框、继续编辑不丢字，�
   assert.equal(root.find(el=>el.tag==="textarea"),editor);
   assert.equal(editor.value,"外部更新");
 });
+
+test("总结页番茄计时只更新时钟，不重绘页面或中断滑动", () => {
+  const oldWindow=context.window;
+  let tick, renders=0, text="";
+  context.window={setInterval(fn){tick=fn; return 1;},clearInterval(){}};
+  try {
+    const plugin=new Plugin();
+    plugin.expenseRunDate=h.todayKey();
+    plugin.currentTab="summary";
+    plugin.state={activePomodoro:{startedAt:Date.now()-65000,pausedMs:0,isPaused:false}};
+    plugin.view={contentEl:{querySelector(selector){assert.equal(selector,".time-list-timer-clock");return {setText(value){text=value;}};}}};
+    plugin.render=()=>{renders++;};
+    plugin.startTicker();
+    tick();
+    assert.equal(renders,0);
+    assert.match(text,/01:05|00:01:05/);
+    plugin.stopTicker();
+  } finally { context.window=oldWindow; }
+});
+
+test("手机总结页随内容增长，不把长卡片挤进固定视口", () => {
+  const css=fs.readFileSync(path.join(__dirname,"../styles.css"),"utf8");
+  assert.match(css,/\.is-mobile \.time-list-root:has\(> \.time-list-summary-section\)\s*\{\s*height: auto;\s*min-height: 100%;/);
+  assert.match(css,/\.is-mobile \.time-list-summary-section,\s*\.is-mobile \.time-list-summary-section > \.time-list-daily-review\s*\{\s*flex-shrink: 0;/);
+});
