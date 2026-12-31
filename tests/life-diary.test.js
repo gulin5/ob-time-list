@@ -13,7 +13,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
-module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
+module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -927,4 +927,13 @@ test("所有输入弹窗共用的视觉窗口监听随手机键盘变化并清�
  assert.equal(props.get("--time-list-visible-height"),"420px");assert.equal(props.get("--time-list-visible-top"),"45px");assert.equal(props.get("--time-list-visible-width"),"393px");
  viewport.height=850;viewport.offsetTop=0;listeners.get("scroll")();assert.equal(props.get("--time-list-visible-top"),"0px");
  cleanup();assert.equal(props.size,0);assert.equal(listeners.size,0);assert.equal(winListeners.size,0);assert.equal(classes.size,0);
+});
+
+test("新建任务和共用导航图标只保留一个无障碍提示",()=>{
+ const root=new Element();
+ const button=h.addIconButton(root,"calendar","日历",()=>{});
+ assert.equal(button.options.attr["aria-label"],"日历");assert.equal(button.options.attr.title,undefined);
+ const p=new Plugin();p.taskDate="";p.renderCreateRow(root);
+ const create=root.find(el=>el.options.attr?.["aria-label"]==="新建任务");
+ assert.ok(create);assert.equal(create.options.attr.title,undefined);
 });

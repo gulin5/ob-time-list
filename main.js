@@ -921,7 +921,6 @@ class DailyTimeListPlugin extends Plugin {
       attr: {
         type: "button",
         "aria-label": "新建任务",
-        title: "新建任务",
       },
     });
     appendInlineIcon(button, "plus");
@@ -1339,7 +1338,7 @@ class DailyTimeListPlugin extends Plugin {
       }), { tile: true, icon: "circle-dot" });
     }
     const habitActions = checkinFile ? habitHead : habitSection.createDiv({ cls: "time-list-life-habit-actions" });
-    const add = habitActions.createEl("button", { cls: checkinFile ? "time-list-life-add time-list-life-edit-file" : "time-list-life-add", attr: { type: "button", "aria-label": checkinFile ? "编辑打卡文件" : "添加打卡项", title: checkinFile ? "编辑打卡文件" : "添加打卡项" } });
+    const add = habitActions.createEl("button", { cls: checkinFile ? "time-list-life-add time-list-life-edit-file" : "time-list-life-add", attr: { type: "button", "aria-label": checkinFile ? "编辑打卡文件" : "添加打卡项" } });
     appendInlineIcon(add, checkinFile ? "pencil" : "plus");
     if (!checkinFile) add.createSpan({ text: "添加打卡项" });
     add.addEventListener("click", async () => {
@@ -1579,7 +1578,7 @@ class DailyTimeListPlugin extends Plugin {
         next.waterEntries.push({ ml, time: dailyEntryTime(date) });
       }));
     }
-    const undoWater = waterActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次喝水", title: "撤销上次喝水" } });
+    const undoWater = waterActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次喝水" } });
     appendInlineIcon(undoWater, "undo-2");
     undoWater.addEventListener("click", () => { if (getRecord().waterEntries.length) return update((next) => { next.waterEntries.pop(); }); });
     const bowel = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "排便" } });
@@ -1588,7 +1587,7 @@ class DailyTimeListPlugin extends Plugin {
     const bowelTotal = bowelHead.createSpan({ cls: "time-list-meal-health-total" });
     const bowelActions = bowel.createDiv({ cls: "time-list-meal-health-actions" });
     bowelActions.createEl("button", { cls: "time-list-meal-health-button", text: "记录一次", attr: { type: "button", "aria-label": "记录一次排便" } }).addEventListener("click", () => update((next) => { next.bowelTimes.push(dailyEntryTime(date)); }));
-    const undoBowel = bowelActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次排便", title: "撤销上次排便" } });
+    const undoBowel = bowelActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次排便" } });
     appendInlineIcon(undoBowel, "undo-2");
     undoBowel.addEventListener("click", () => { if (getRecord().bowelTimes.length) return update((next) => { next.bowelTimes.pop(); }); });
 
@@ -5433,7 +5432,6 @@ function addIconButton(parent, iconName, label, onClick, extraClass = "") {
     cls: "time-list-icon-button",
     attr: {
       "aria-label": label,
-      title: label,
       type: "button",
     },
   });
@@ -5455,7 +5453,6 @@ function addIconTextButton(parent, iconName, label, onClick, extraClass = "") {
   appendInlineIcon(button, iconName);
   button.createSpan({ text: label });
   button.setAttribute("aria-label", label);
-  button.setAttribute("title", label);
   return button;
 }
 
@@ -6675,7 +6672,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
     if (key === "project") {
       group.createEl("strong", { text: "常用运动" });
       if (configured) {
-        const editConfig = group.createEl("button", { text: "+", cls: "time-list-exercise-config-button", attr: { type: "button", "aria-label": "编辑运动配置文件", title: "编辑运动配置文件" } });
+        const editConfig = group.createEl("button", { text: "+", cls: "time-list-exercise-config-button", attr: { type: "button", "aria-label": "编辑运动配置文件" } });
         editConfig.addEventListener("click", async () => {
           try { await configFile.openAt(plugin); }
           catch (error) { day.error = error.message; plugin.render(); }
@@ -6683,7 +6680,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
       } else {
         inputHost = group.createEl("details", { cls: "time-list-exercise-custom-project" });
         inputHost.open = Boolean(day.customProjectOpen || (day.draft.project && !model.PROJECTS.includes(day.draft.project)));
-        inputHost.createEl("summary", { text: "+", attr: { "aria-label": "自定义及其他运动项目", title: "自定义及其他运动项目" } });
+        inputHost.createEl("summary", { text: "+", attr: { "aria-label": "自定义及其他运动项目" } });
         inputHost.addEventListener("toggle", () => { day.customProjectOpen = inputHost.open; });
       }
     }

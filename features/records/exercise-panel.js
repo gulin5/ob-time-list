@@ -125,7 +125,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
     if (key === "project") {
       group.createEl("strong", { text: "常用运动" });
       if (configured) {
-        const editConfig = group.createEl("button", { text: "+", cls: "time-list-exercise-config-button", attr: { type: "button", "aria-label": "编辑运动配置文件", title: "编辑运动配置文件" } });
+        const editConfig = group.createEl("button", { text: "+", cls: "time-list-exercise-config-button", attr: { type: "button", "aria-label": "编辑运动配置文件" } });
         editConfig.addEventListener("click", async () => {
           try { await configFile.openAt(plugin); }
           catch (error) { day.error = error.message; plugin.render(); }
@@ -133,7 +133,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
       } else {
         inputHost = group.createEl("details", { cls: "time-list-exercise-custom-project" });
         inputHost.open = Boolean(day.customProjectOpen || (day.draft.project && !model.PROJECTS.includes(day.draft.project)));
-        inputHost.createEl("summary", { text: "+", attr: { "aria-label": "自定义及其他运动项目", title: "自定义及其他运动项目" } });
+        inputHost.createEl("summary", { text: "+", attr: { "aria-label": "自定义及其他运动项目" } });
         inputHost.addEventListener("toggle", () => { day.customProjectOpen = inputHost.open; });
       }
     }
