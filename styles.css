@@ -2420,3 +2420,15 @@
 .is-mobile .time-list-root .time-list-snack-form button.time-list-snack-add { width: 40px; height: 44px; min-height: 44px; }
 .is-mobile .time-list-input-modal :is(.time-list-modal-input, .time-list-modal-textarea) { box-sizing: border-box; font-size: 16px !important; }
 .is-mobile .time-list-input-modal .time-list-modal-textarea { min-height: 96px; }
+
+/* Use a single theme-aware surface for mobile input modals, including the title bar. */
+.is-mobile .modal.time-list-input-modal {
+  background: var(--background-primary) !important;
+}
+.is-mobile .modal.time-list-input-modal :is(.modal-header, .modal-title, .modal-content, .time-list-modal-actions) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.is-mobile .modal.time-list-input-modal .modal-header {
+  border-bottom-color: transparent !important;
+}

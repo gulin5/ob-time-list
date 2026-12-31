@@ -588,3 +588,35 @@ test("月预算通过分析面板写入消费文档，切换月份独立，消�
  field.value="600";await field.events.change();assert.equal(p.getMonthlyExpenseBudget(month),60000);
  await p.setMonthlyExpenseBudget(month,"",60000);assert.equal(p.getMonthlyExpenseBudget(month),null);
 });
+
+test("新建任务在文件实际写入后确认，不阻塞等待历史日记刷新", async () => {
+  const env = await ready(setup({ [dailyPath]: taskNote([task()]) }));
+  const p = env.plugin; let releaseWrite, releaseReload, enteredWrite, enteredReload;
+  const writeGate = new Promise(resolve => { releaseWrite = resolve; });
+  const reloadGate = new Promise(resolve => { releaseReload = resolve; });
+  const writeStarted = new Promise(resolve => { enteredWrite = resolve; });
+  const reloadStarted = new Promise(resolve => { enteredReload = resolve; });
+  const process = p.app.vault.process, reload = p.reloadFileState.bind(p);
+  p.app.vault.process = async (file, update) => { enteredWrite(); await writeGate; return process(file, update); };
+  p.reloadFileState = async () => { enteredReload(); await reloadGate; return reload(); };
+  let confirmed = 0;
+  const result = p.addTasks("新学习", date, () => { confirmed++; });
+  await writeStarted;
+  assert.equal(confirmed, 0);
+  releaseWrite(); await reloadStarted;
+  assert.equal(confirmed, 1);
+  assert.ok(h.parseDailyNoteTasks(env.files.get(dailyPath), date).some(item => item.title === "新学习"));
+  releaseReload(); assert.equal(await result, true); assert.equal(confirmed, 1);
+  assert.ok(p.state.tasks.some(item => item.title === "新学习"));
+});
+
+test("新建任务校验或写入失败时不提前关闭输入弹窗", async () => {
+  const env = await ready(setup({ [dailyPath]: taskNote([task()]) }));
+  const p = env.plugin; let confirmed = 0;
+  const onWritten = () => confirmed++;
+  assert.equal(await p.addTasks("", date, onWritten), false);
+  p.app.vault.process = async () => { throw new Error("disk unavailable"); };
+  assert.equal(await p.addTasks("失败的任务", date, onWritten), false);
+  assert.equal(confirmed, 0);
+  assert.ok(!h.parseDailyNoteTasks(env.files.get(dailyPath), date).some(item => item.title === "失败的任务"));
+});

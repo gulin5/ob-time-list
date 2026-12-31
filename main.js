@@ -199,6 +199,8 @@ class TaskTextModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     this.setTitle(this.titleText);
+    this.inputModalOpen = true;
+    const closeWhenSaved = () => { if (this.inputModalOpen) this.close(); };
 
     const textarea = contentEl.createEl("textarea", {
       cls: "time-list-modal-textarea",
@@ -217,8 +219,8 @@ class TaskTextModal extends Modal {
     submitButton.addEventListener("click", async () => {
       const value = String(textarea.value || "");
       submitButton.disabled=true;
-      try { if (await this.onSubmit(value) !== false) this.close(); }
-      finally { submitButton.disabled=false; }
+      try { if (await this.onSubmit(value, closeWhenSaved) !== false) closeWhenSaved(); }
+      finally { if (this.inputModalOpen) submitButton.disabled=false; }
     });
 
     this.cleanupInputLayout = setupInputModalLayout(contentEl, textarea);
@@ -226,6 +228,7 @@ class TaskTextModal extends Modal {
   }
 
   onClose() {
+    this.inputModalOpen = false;
     this.cleanupInputLayout?.();
     this.contentEl.empty();
   }
@@ -720,7 +723,7 @@ class DailyTimeListPlugin extends Plugin {
     return snapshot && !snapshot.error && snapshot.exists ? expenseModel.total(snapshot.records) / 100 : null;
   }
 
-  async mutateDailyNote(date, update, create = false) {
+  async mutateDailyNote(date, update, create = false, onWritten = null) {
     const folder = this.settings.dailyFolder;
     return this.queueFileOperation(async () => {
       if (folder !== this.settings.dailyFolder) throw new Error("日记文件夹设置已改变，请重新打开页面后保存。");
@@ -729,6 +732,8 @@ class DailyTimeListPlugin extends Plugin {
       const file = create ? await this.ensureDailyNoteFile(date) : this.findDailyNoteFile(date);
       if (!file) throw new Error("日记文件不存在，请检查日记文件夹或刷新列表。");
       await this.app.vault.process(file, (content) => normalizeRecordCalloutSpacing(update(content)));
+      // The disk write is complete; the input modal need not wait for all history to reload.
+      try { onWritten?.(); } catch (error) { console.warn("Task write completed but UI confirmation failed", error); }
       try {
         await this.reloadFileState();
       } catch (error) {
@@ -2831,7 +2836,7 @@ class DailyTimeListPlugin extends Plugin {
       this.app,
       date === todayKey() ? "新建任务" : "补记任务 · " + date,
       "一行一个任务名",
-      async (value) => this.addTasks(value, date)
+      async (value, closeWhenSaved) => this.addTasks(value, date, closeWhenSaved)
     ).open();
   }
 
@@ -2863,16 +2868,18 @@ class DailyTimeListPlugin extends Plugin {
     return this.state.tasks.find((task) => task.id === taskId);
   }
 
-  async addTasks(rawText, date = this.getTaskDate()) {
+  async addTasks(rawText, date = this.getTaskDate(), onWritten = null) {
     const titles = parseTaskTitles(rawText);
-    if (!titles.length) { notice("先写任务名称，一行一个。"); return; }
-    if (date !== todayKey() && date !== shiftDateKey(todayKey(), -1)) { notice("只能创建今天或昨天的任务。"); return; }
+    if (!titles.length) { notice("先写任务名称，一行一个。"); return false; }
+    if (date !== todayKey() && date !== shiftDateKey(todayKey(), -1)) { notice("只能创建今天或昨天的任务。"); return false; }
     try {
       const tasks = titles.map((title) => normalizeTask({ title, date }));
-      const count = await this.addTaskRecordsToFile(date, tasks);
+      const count = await this.addTaskRecordsToFile(date, tasks, true, onWritten);
       notice(count ? `已创建 ${count} 个任务并写入日记` : "当天已经有同名任务了。");
+      return true;
     } catch (error) {
       notice(`创建失败，任务尚未保存：${error.message}`);
+      return false;
     }
   }
 
@@ -3036,7 +3043,7 @@ class DailyTimeListPlugin extends Plugin {
     }
   }
 
-  async addTaskRecordsToFile(date, additions, includeDismissed = true) {
+  async addTaskRecordsToFile(date, additions, includeDismissed = true, onWritten = null) {
     let count = 0;
     await this.mutateDailyNote(date, (content) => {
       const tasks = parseDailyNoteTasks(content, date);
@@ -3051,7 +3058,7 @@ class DailyTimeListPlugin extends Plugin {
       count = added.length;
       runtime.dismissedHabitTasks = runtime.dismissedHabitTasks.filter((key) => !added.some((task) => normalizeTitleKey(task.title) === key));
       return replaceDailyRuntime(replaceDailyNoteTaskBlock(content, [...tasks, ...added], [], date), runtime);
-    }, true);
+    }, true, onWritten);
     return count;
   }
 
