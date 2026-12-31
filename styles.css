@@ -2127,8 +2127,8 @@
 
 /* Compact daily task date switch. */
 .time-list-root .time-list-task-date-row { display:flex; align-items:center; gap:8px; box-sizing:border-box; padding:0 12px; flex:0 0 auto; }
-.time-list-task-date-row .time-list-create-button { flex:1; width:auto; min-width:0; }
-.time-list-root .time-list-task-date-row > button.time-list-create-button { min-height:48px; height:48px; padding:12px 8px 5px; gap:5px; border-radius:0; background-image:var(--time-list-cat-green) !important; background-repeat:no-repeat !important; background-position:center !important; background-size:contain !important; color:color-mix(in srgb,#588773 80%,var(--text-normal)) !important; font-size:12px; transition:filter 120ms; }
+.time-list-task-date-row .time-list-create-button { flex:0 1 108px; width:108px; max-width:108px; min-width:0; margin-inline:auto; }
+.time-list-root .time-list-task-date-row > button.time-list-create-button { min-height:48px; height:48px; padding:12px 8px 5px; gap:5px; border-radius:0; background-image:var(--time-list-cat-green) !important; background-repeat:no-repeat !important; background-position:center !important; background-size:100% 100% !important; color:color-mix(in srgb,#588773 80%,var(--text-normal)) !important; font-size:12px; transition:filter 120ms; }
 .time-list-root .time-list-task-date-row > button.time-list-create-button svg { width:14px; height:14px; stroke-width:1.6; }
 .time-list-root .time-list-task-date-row > button.time-list-create-button:hover { color:color-mix(in srgb,#588773 80%,var(--text-normal)) !important; filter:saturate(1.25); }
 .time-list-root .time-list-task-date-row > button.time-list-create-button:active { transform:scale(.98); }
