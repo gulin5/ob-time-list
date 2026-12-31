@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   lifeCheckinFile: "",
   exerciseConfigFile: "",
   summaryChartMode: "ring",
+  summaryVisualStyle: "cats",
   inlineRecordEditor: true,
   expenseRules: [],
   expenseConfigFile: "",
@@ -162,6 +163,13 @@ class TimeListSettingTab extends PluginSettingTab {
             await this.plugin.refreshToday(true);
           });
       });
+
+    new Setting(containerEl)
+      .setName("总结页风格")
+      .setDesc("只切换总结页的装饰，记录和图表数据不变。")
+      .addDropdown(dropdown=>dropdown.addOption("classic","经典").addOption("cats","猫咪").addOption("companion","陪伴").setValue(this.plugin.getSummaryVisualStyle()).onChange(async value=>{
+        if(!await this.plugin.setSummaryVisualStyle(value))dropdown.setValue(this.plugin.getSummaryVisualStyle());
+      }));
 
     new Setting(containerEl)
       .setName("日记框内编辑")
@@ -977,6 +985,19 @@ class DailyTimeListPlugin extends Plugin {
   }
 
 
+  getSummaryVisualStyle() {
+    return ["classic","cats","companion"].includes(this.settings?.summaryVisualStyle)?this.settings.summaryVisualStyle:"cats";
+  }
+
+  async setSummaryVisualStyle(value) {
+    if(!["classic","cats","companion"].includes(value))return false;
+    const previous=this.settings.summaryVisualStyle;
+    if(previous===value)return true;
+    this.settings.summaryVisualStyle=value;
+    try{await this.savePluginData();this.render();return true;}
+    catch(error){this.settings.summaryVisualStyle=previous;notice("风格保存失败："+error.message);this.render();return false;}
+  }
+
   renderSummary(wrapper) {
     const section = wrapper.createDiv({ cls: "time-list-section time-list-summary-section" });
     const date = todayKey();
@@ -991,6 +1012,7 @@ class DailyTimeListPlugin extends Plugin {
     const dateBlock = header.createDiv();
     dateBlock.createDiv({ cls: "time-list-review-eyebrow", text: "DAILY REVIEW / 每日总结" });
     dateBlock.createEl("strong", { cls: "time-list-review-date", text: date.replaceAll("-", ".") });
+    if(this.getSummaryVisualStyle()==="companion")header.createSpan({cls:"time-list-review-cat is-study is-companion",attr:{"aria-hidden":"true"}});
     const right = header.createDiv({ cls: "time-list-review-header-right" });
     const controls = right.createDiv({ cls: "time-list-review-controls", attr: { role: "group", "aria-label": "学习图表样式" } });
     for (const [key, title] of [["ring", "环形图"], ["bars", "进度条"]]) {
@@ -1015,7 +1037,9 @@ class DailyTimeListPlugin extends Plugin {
   renderReviewHeader(parent, title, icon) {
     const head = parent.createDiv({ cls: "time-list-review-head" });
     const label = head.createDiv({ cls: "time-list-review-label" });
-    appendInlineIcon(label, icon);
+    const cat = {学习:"study",运动:"exercise",饮食:"meals"}[title];
+    if(cat&&this.getSummaryVisualStyle()==="cats")label.createSpan({cls:"time-list-review-cat is-"+cat,attr:{"aria-hidden":"true"}});
+    else appendInlineIcon(label, icon);
     label.createEl("strong", { text: title });
     return head;
   }

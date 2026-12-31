@@ -694,6 +694,8 @@ test("总结页十条学习记录图表互斥，时长同步，运动饮食使�
   const collect = (el, predicate) => [ ...(predicate(el) ? [el] : []), ...el.children.flatMap((child) => collect(child, predicate)) ];
   let root = render();
   const header = root.find(el=>el.options.cls==="time-list-review-header");
+  assert.equal(header.find(el=>el.options.cls==="time-list-review-reading-cat"),undefined);
+  assert.equal(root.find(el=>el.options.cls==="time-list-review-cat is-study").options.attr["aria-hidden"],"true");
   const right=header.find(el=>el.options.cls==="time-list-review-header-right");
   assert.equal(right.children[0].options.cls,"time-list-review-controls");
   assert.equal(right.children[0].children[1].options.text,"/");
@@ -936,4 +938,15 @@ test("新建任务和共用导航图标只保留一个无障碍提示",()=>{
  const p=new Plugin();p.taskDate="";p.renderCreateRow(root);
  const create=root.find(el=>el.options.attr?.["aria-label"]==="新建任务");
  assert.ok(create);assert.equal(create.options.attr.title,undefined);
+});
+
+test("总结页经典、猫咪、陪伴三种风格独立切换，统计内容不变且保存失败恢复",async()=>{
+ const p=new Plugin(),date=h.todayKey();p.settings={dailyFolder:"Daily",summaryChartMode:"bars"};p.state={tasks:[{date,title:"阅读",status:"completed",actualMinutes:50}],lifeRecords:{[date]:h.normalizeLifeRecord({meals:{breakfast:{source:"home",calories:300}}})}};p.summaryExercise={date,records:[{project:"步行",minutes:20}]};p.render=()=>{};let saved;p.savePluginData=async()=>{saved=p.settings.summaryVisualStyle;};
+ const render=()=>{const root=new Element();p.renderSummary(root);return root;};
+ const has=(root,cls)=>!!root.find(el=>el.options.cls===cls);
+ let root=render();assert.equal(p.getSummaryVisualStyle(),"cats");assert.ok(has(root,"time-list-review-cat is-study"));assert.ok(has(root,"time-list-review-cat is-exercise"));assert.ok(has(root,"time-list-review-cat is-meals"));
+ await p.setSummaryVisualStyle("classic");assert.equal(saved,"classic");root=render();assert.ok(!has(root,"time-list-review-cat is-study"));assert.ok(!has(root,"time-list-review-cat is-companion"));
+ await p.setSummaryVisualStyle("companion");assert.equal(saved,"companion");root=render();assert.ok(has(root,"time-list-review-cat is-study is-companion"));assert.ok(!has(root,"time-list-review-cat is-exercise"));assert.equal(root.find(el=>el.options.cls==="time-list-review-study time-list-review-section")?.options?.cls,undefined);
+ assert.ok(root.find(el=>el.options.text==="50m"));assert.ok(root.find(el=>el.options.text==="300 kcal"));assert.equal(p.settings.summaryChartMode,"bars");
+ p.savePluginData=async()=>{throw Error("disk");};assert.equal(await p.setSummaryVisualStyle("cats"),false);assert.equal(p.getSummaryVisualStyle(),"companion");
 });
