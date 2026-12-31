@@ -81,7 +81,8 @@ async function save(plugin, ui, day, date, remove = false, record = null) {
     if (!remove || day.base?.id === next.id) { day.draft = {}; day.base = null; }
     day.projectDrafts = Object.create(null);
     day.confirmDelete = null;
-    day.message = remove ? "已删除训练记录" : `训练已保存到当天日记${templateWarning}`;
+    day.message = templateWarning ? "训练已保存，但快捷模板未保存，可稍后重试" : "";
+    plugin.notifyRecord?.(remove ? "已删除" : "已记录");
   } catch (error) { day.error = error.message; }
   finally { day.saving = false; plugin.render(); }
 }
@@ -207,7 +208,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
   }
   if (day.draft.project?.trim()) {
   const actions = form.createDiv({ cls: "time-list-exercise-actions time-list-exercise-submit" });
-  const submit = actions.createEl("button", { text: day.saving ? "正在保存…" : day.base ? "保存修改" : "保存训练", cls: "time-list-exercise-save", attr: { type: "submit" } });
+  const submit = actions.createEl("button", { text: day.base ? "保存修改" : "保存训练", cls: "time-list-exercise-save", attr: { type: "submit" } });
   submit.disabled = Boolean(day.saving || day.loading);
   if (day.base) {
     const cancel = actions.createEl("button", { text: "取消编辑", attr: { type: "button" } });

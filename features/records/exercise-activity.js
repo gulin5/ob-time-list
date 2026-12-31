@@ -63,7 +63,7 @@ function render(parent, plugin, day, date) {
     input.disabled = Boolean(day.activitySaving);
     input.addEventListener("input", () => { (day.activityDraft ||= {})[key] = input.value; day.activityDirty = true; });
   }
-  const submit = form.createEl("button", { text: day.activitySaving ? "正在保存…" : "保存全天数据", attr: { type: "submit" } });
+  const submit = form.createEl("button", { text: "保存全天数据", attr: { type: "submit" } });
   submit.disabled = Boolean(day.activitySaving || day.activityError);
   const reset = form.createEl("button", { text: "还原为日记数据", attr: { type: "button" } });
   reset.disabled = Boolean(day.activitySaving);
@@ -82,7 +82,8 @@ function render(parent, plugin, day, date) {
       plugin.render();
       await plugin.mutateDailyNote(date, (markdown) => write(markdown, next, base), true);
       day.activity = next; day.activityBase = { ...next }; day.activityDraft = { ...next }; day.activityDirty = false;
-      day.activityMessage = "全天活动数据已保存";
+      day.activityMessage = "";
+      plugin.notifyRecord?.("已记录");
     } catch (error) { day.activityMessage = error.message; }
     finally { day.activitySaving = false; plugin.render(); }
   });

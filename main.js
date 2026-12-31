@@ -178,11 +178,13 @@ class TimeListSettingTab extends PluginSettingTab {
 }
 
 class TaskTextModal extends Modal {
-  constructor(app, title, placeholder, onSubmit) {
+  constructor(app, title, placeholder, onSubmit, initialText = "", actionsAtTop = false) {
     super(app);
     this.titleText = title;
     this.placeholder = placeholder;
     this.onSubmit = onSubmit;
+    this.initialText = initialText;
+    this.actionsAtTop = actionsAtTop;
   }
 
   onOpen() {
@@ -194,6 +196,7 @@ class TaskTextModal extends Modal {
       cls: "time-list-modal-textarea",
       attr: { placeholder: this.placeholder },
     });
+    textarea.value = this.initialText;
 
     const footer = contentEl.createDiv({ cls: "time-list-modal-actions" });
     const cancelButton = footer.createEl("button", { text: "取消" });
@@ -205,11 +208,13 @@ class TaskTextModal extends Modal {
     cancelButton.addEventListener("click", () => this.close());
     submitButton.addEventListener("click", async () => {
       const value = String(textarea.value || "");
-      await this.onSubmit(value);
-      this.close();
+      submitButton.disabled=true;
+      try { if (await this.onSubmit(value) !== false) this.close(); }
+      finally { submitButton.disabled=false; }
     });
 
     this.cleanupInputLayout = setupInputModalLayout(contentEl, textarea);
+    if(this.actionsAtTop){footer.addClass("time-list-modal-actions-top");contentEl.insertBefore(footer,contentEl.firstChild);}
   }
 
   onClose() {
@@ -319,20 +324,26 @@ function setupInputModalLayout(contentEl, initialInput) {
   contentEl.insertBefore(body, contentEl.firstChild);
   fields.forEach((field) => body.appendChild(field));
   const update = () => {
-    modal?.style.setProperty("--time-list-visible-height", `${viewport?.height || win.innerHeight}px`);
-    modal?.style.setProperty("--time-list-visible-top", `${viewport?.offsetTop || 0}px`);
+    const height=Math.min(viewport?.height||win.innerHeight,win.innerHeight);
+    const width=Math.min(viewport?.width||win.innerWidth,win.innerWidth);
+    modal?.style.setProperty("--time-list-visible-height",height+"px");
+    modal?.style.setProperty("--time-list-visible-width",width+"px");
+    modal?.style.setProperty("--time-list-visible-top",Math.max(0,viewport?.offsetTop||0)+"px");
+    modal?.style.setProperty("--time-list-visible-left",Math.max(0,viewport?.offsetLeft||0)+"px");
   };
   update();
   viewport?.addEventListener("resize", update);
   viewport?.addEventListener("scroll", update);
   win.addEventListener("resize", update);
-  const focusHandle = win.setTimeout(() => initialInput.focus(), 0);
+  const focusHandle = win.setTimeout(() => { if(doc.body?.classList.contains("is-mobile"))initialInput.focus({preventScroll:true});else initialInput.focus(); }, 0);
   return () => {
     win.clearTimeout(focusHandle);
     viewport?.removeEventListener("resize", update);
     viewport?.removeEventListener("scroll", update);
     win.removeEventListener("resize", update);
     if (contentEl.contains(doc.activeElement)) doc.activeElement.blur();
+    modal?.classList.remove("time-list-input-modal");
+    for(const name of ["height","width","top","left"])modal?.style.removeProperty("--time-list-visible-"+name);
   };
 }
 
@@ -407,7 +418,7 @@ class DailyTimeListPlugin extends Plugin {
     this.stopTicker();
     if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
     await Promise.allSettled([...this.lifeDrafts.values()].map((draft) => draft.pending));
-    globalThis.clearTimeout?.(this.lifeSavedFeedbackTimer);
+    this.recordNotice?.hide?.();
     await this.fileOperationQueue?.catch(() => undefined);
     await this.app.workspace.detachLeavesOfType(VIEW_TYPE_TIME_LIST);
   }
@@ -522,6 +533,7 @@ class DailyTimeListPlugin extends Plugin {
 
   async loadExpenseConfig() {
     const path = this.getExpenseConfigPath();
+    this.expenseBudgets={};this.expenseBudgetError="";
     if (!path) { this.expenseConfigError = "请先设置日记文件夹"; return; }
     try {
       let file = this.app.vault.getAbstractFileByPath(path);
@@ -533,8 +545,10 @@ class DailyTimeListPlugin extends Plugin {
         file = await this.app.vault.create(path, expenseConfig.template(legacy));
       }
       if (!file || file.extension !== "md") { this.expenseConfigError = "固定支出文档未找到，点击编辑图标创建"; return; }
-      const parsed = expenseConfig.parse(await this.app.vault.read(file));
+      const content=await this.app.vault.read(file);
       if (path !== this.getExpenseConfigPath()) return;
+      try{this.expenseBudgets=expenseConfig.parseBudgets(content);}catch(error){this.expenseBudgetError=error.message;}
+      const parsed = expenseConfig.parse(content);
       const sameSource = !this.settings.expenseConfigSourcePath || this.settings.expenseConfigSourcePath === path;
       const oldRules = sameSource && Array.isArray(this.settings.expenseRules) ? this.settings.expenseRules : [];
       const oldRetired = sameSource ? this.settings.expenseRuleRetired || {} : {};
@@ -550,6 +564,59 @@ class DailyTimeListPlugin extends Plugin {
       }
     } catch (error) {
       this.expenseConfigError = error.message;
+    }
+  }
+
+  getMonthlyExpenseBudget(month){
+    const value=this.expenseBudgets?.[month];
+    return !this.expenseBudgetError&&Number.isSafeInteger(value)&&value>0?value:null;
+  }
+
+  async setMonthlyExpenseBudget(month,raw,base){
+    const cents=String(raw??"").trim()?expenseModel.amountToCents(raw):null;
+    const path=this.getExpenseConfigPath();
+    if(!path)throw Error("请先设置日记文件夹");
+    await this.queueFileOperation(async()=>{
+      if(path!==this.getExpenseConfigPath())throw Error("消费配置文件已改变");
+      let file=this.app.vault.getAbstractFileByPath(path);
+      if(!file){
+        if(cents===null)return;
+        const folder=path.split("/").slice(0,-1).join("/");if(folder)await this.ensureFolderExists(folder);
+        const legacy=!this.settings.expenseConfigSourcePath&&Array.isArray(this.settings.expenseRules)?this.settings.expenseRules:[];
+        file=await this.app.vault.create(path,expenseConfig.template(legacy));
+      }
+      if(file.extension!=="md")throw Error("消费配置不是 Markdown 文件");
+      await this.app.vault.process(file,content=>{
+        const current=expenseConfig.parseBudgets(content)[month]??null;
+        if(current!==base&&current!==cents)throw Error("该月预算已在文档中修改，请刷新");
+        return expenseConfig.writeBudget(content,month,cents);
+      });
+      await this.loadExpenseConfig();
+      this.render();
+    });
+  }
+
+  renderExpenseBudget(parent,month,total,editing=false){
+    const cents=this.getMonthlyExpenseBudget(month),days=getDatesInMonth(month).length,limit=recordAnalysis.dailyBudget(cents,days);
+    if(!editing&&limit===null)return;
+    const box=parent.createDiv({cls:"time-list-expense-budget"});
+    if(editing){
+      const top=box.createDiv({cls:"time-list-expense-budget-top"});
+      top.createSpan({text:"本月预算"});
+      const field=top.createEl("input",{cls:"time-list-expense-budget-input",attr:{type:"text",inputmode:"decimal",placeholder:"未设置",title:"输入金额后回车或点击其他位置保存；清空可取消预算","aria-label":"本月消费预算"}});
+      field.value=cents===null?"":expenseModel.formatCents(cents);
+      field.disabled=!!this.expenseBudgetError;
+      const save=async()=>{try{await this.setMonthlyExpenseBudget(month,field.value,cents);}catch(error){notice(error.message);field.value=cents===null?"":expenseModel.formatCents(cents);}};
+      field.addEventListener("change",save);
+      field.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();field.blur?.();}});
+    }
+    if(this.expenseBudgetError)box.createDiv({cls:"time-list-record-analysis-note",text:this.expenseBudgetError});
+    if(limit===null)return;
+    const daily=box.createDiv({cls:"time-list-expense-budget-daily"});
+    daily.createSpan({text:"每日预算 ¥"+expenseModel.formatCents(limit)});
+    if(editing&&Number.isSafeInteger(total)&&total>=0){
+      daily.createSpan({text:"已用 "+formatPercent(total,cents)});
+      box.createDiv({cls:"time-list-review-track"}).createDiv({cls:"time-list-review-fill"+(total>cents?" is-over-budget":""),attr:{style:"width:"+Math.min(100,total/cents*100)+"%"}});
     }
   }
 
@@ -722,7 +789,7 @@ class DailyTimeListPlugin extends Plugin {
     const isExpenseConfig = expensePath && [file.path, oldPath].includes(expensePath);
     if (!isFolder && !isCheckinFile && !isConfigFile && !isExpenseConfig && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
     for (const [key, draft] of this.diaryDrafts || []) {
-      if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
+      if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving) this.diaryDrafts.delete(key);
     }
     if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
     this.fileRefreshHandle = window.setTimeout(() => {
@@ -1086,28 +1153,10 @@ class DailyTimeListPlugin extends Plugin {
     const date = this.diaryDate;
     const section = wrapper.createDiv({ cls: "time-list-section time-list-diary-section" });
     const card = section.createDiv({ cls: "time-list-summary-card time-list-diary-card" });
-    const head = card.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar time-list-diary-toolbar" });
-    addIconButton(head, "chevron-left", "前一天", () => {
-      this.diaryDate = shiftDateKey(date, -1);
-      this.render();
-    });
-    const dateInput = head.createEl("input", { type: "date", attr: { "aria-label": "日记日期" } });
-    dateInput.value = date;
-    dateInput.addEventListener("change", () => {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value) && dateInput.checkValidity()) {
-        this.diaryDate = dateInput.value;
-        this.render();
-      }
-    });
-    addIconButton(head, "chevron-right", "后一天", () => {
-      this.diaryDate = shiftDateKey(date, 1);
-      this.render();
-    });
-    addIconButton(head, "rotate-ccw", "回到今天", () => {
-      this.diaryDate = todayKey();
-      this.render();
-    });
-    card.createEl("strong", { text: `${date} 日记` });
+    recordDate.render(card,date,"日记",(value)=>{
+      if(!isValidLifeDate(value)||value>todayKey())return false;
+      this.diaryDate=value;this.render();return true;
+    },addIconButton);
     if (!normalizeFolderInput(this.settings.dailyFolder)) {
       card.createDiv({ cls: "time-list-empty", text: "先在设置中填写日记文件夹，即可查看和写日记。" });
       card.createEl("button", { text: "打开设置" }).addEventListener("click", () => this.openSettings());
@@ -1131,30 +1180,23 @@ class DailyTimeListPlugin extends Plugin {
       });
       return;
     }
+    const diaryHeading=card.createDiv({cls:"time-list-diary-heading"});
+    this.renderDiaryHappiness(card,diaryHeading,date,key,draft);
+    const save = diaryHeading.createEl("button", { text: "保存日记", cls: "time-list-diary-action is-save", attr:{type:"button","aria-label":"保存日记"} });
+    appendInlineIcon(save,"save");
     const editor = card.createEl("textarea", {
       cls: "time-list-diary-editor",
       attr: { "aria-label": `${date} 日记内容`, placeholder: "记录今天发生的事、感受与想法…" },
     });
     editor.value = draft.text;
     editor.disabled = Boolean(draft.saving);
-    const status = card.createDiv({ cls: "time-list-life-hint", text: draft.message || (draft.dirty ? "有未保存的修改" : "可以开始记录了") });
+    const status = card.createDiv({ cls: "time-list-life-hint time-list-diary-error", text: draft.message || "" });
     editor.addEventListener("input", () => {
       draft.text = editor.value;
       draft.dirty = draft.text !== draft.base;
       draft.message = "";
-      status.setText(draft.dirty ? "有未保存的修改" : "可以开始记录了");
+      status.setText("");
     });
-    const actions = card.createDiv({ cls: "time-list-modal-actions" });
-    const open = actions.createEl("button", { text: "打开日记文件" });
-    open.addEventListener("click", async () => {
-      try {
-        const file = await this.ensureDailyNoteFile(date);
-        if (file) await this.app.workspace.getLeaf("tab").openFile(file);
-      } catch (error) {
-        notice(`打开日记失败：${error.message}`);
-      }
-    });
-    const save = actions.createEl("button", { text: draft.saving ? "保存中…" : "保存日记", cls: "mod-cta" });
     save.disabled = Boolean(draft.saving);
     save.addEventListener("click", async () => {
       if (draft.saving) return;
@@ -1171,9 +1213,9 @@ class DailyTimeListPlugin extends Plugin {
         }, true);
         draft.base = draft.text;
         draft.dirty = false;
-        draft.message = "已保存";
-        status.setText("已保存");
-        notice("日记已保存");
+        draft.message = "";
+        status.setText("");
+        this.notifyRecord("日记已保存");
       } catch (error) {
         draft.message = `保存失败：${error.message}`;
         status.setText(`保存失败：${error.message}`);
@@ -1185,13 +1227,61 @@ class DailyTimeListPlugin extends Plugin {
         if (this.currentTab === "diary" && this.diaryDraftKey(this.diaryDate) === key) this.render();
       }
     });
+
+  }
+
+  renderDiaryHappiness(parent,heading,date,key,draft) {
+    const add=heading.createEl("button",{cls:"time-list-diary-action is-happiness",text:"幸福时刻",attr:{type:"button","aria-label":"记录幸福时刻"}});
+    appendInlineIcon(add,"sparkles");
+    add.addEventListener("click",()=>{
+      new TaskTextModal(this.app,"幸福时刻","记下此刻让你开心的小事…",(value)=>this.saveHappinessMoment(date,key,draft,value),"",true).open();
+    });
+    add.disabled=!!(draft.happinessSaving||draft.happinessError);
+    if(!draft.happinessError&&!draft.happiness?.length)return;
+    const card=parent.createDiv({cls:"time-list-happiness-card"});
+    if(draft.happinessError){card.createDiv({cls:"time-list-life-error",text:draft.happinessError});return;}
+    for(const [index,moment] of (draft.happiness||[]).entries()){
+      const row=card.createDiv({cls:"time-list-happiness-row"});
+      if(moment.time)row.createSpan({cls:"time-list-happiness-time",text:moment.time});
+      const item=row.createEl("button",{cls:"time-list-happiness-text",text:moment.text,attr:{type:"button","aria-label":"编辑幸福时刻 "+(index+1),title:"点击编辑，清空可删除"}});
+      item.disabled=!!draft.happinessSaving;
+      const base=JSON.stringify(draft.happiness);
+      item.addEventListener("click",()=>new TaskTextModal(this.app,"编辑幸福时刻（清空可删除）","记下此刻…",value=>this.saveHappinessMoment(date,key,draft,value,index,base),moment.text,true).open());
+    }
+  }
+
+  async saveHappinessMoment(date,key,draft,value,index=null,base="") {
+    const text=String(value||"").replace(/[\r\n]+/g," ").trim();
+    if(index===null&&!text)return true;
+    if(draft.happinessSaving||key!==this.diaryDraftKey(date))return false;
+    draft.happinessSaving=true;
+    try {
+      let result;
+      await this.mutateDailyNote(date,markdown=>{
+        const current=parseHappinessRecordBlock(markdown,date);
+        if(index===null)current.push({time:dailyEntryTime(date),text});
+        else{
+          if(JSON.stringify(current)!==base||!current[index])throw Error("幸福时刻已被外部修改，请重新打开日期核对");
+          if(text)current[index]={...current[index],text};else current.splice(index,1);
+        }
+        result=current;
+        return replaceHappinessRecordBlock(markdown,current,date);
+      },true);
+      draft.happiness=result;
+      this.notifyRecord(text?"已记录":"已删除");
+      return true;
+    }catch(error){notice("幸福时刻未保存："+error.message);return false;}
+    finally{draft.happinessSaving=false;if(this.currentTab==="diary"&&this.diaryDraftKey(this.diaryDate)===key)this.render();}
   }
 
   async loadDiaryDraft(date, key) {
     try {
       const file = this.findDailyNoteFile(date);
-      const text = file ? parseDiaryRecordBlock(await this.app.vault.read(file), date) : "";
-      this.diaryDrafts.set(key, { text, base: text, dirty: false });
+      const markdown = file ? await this.app.vault.read(file) : "";
+      const text = parseDiaryRecordBlock(markdown,date);
+      let happiness=[],happinessError="";
+      try{happiness=parseHappinessRecordBlock(markdown,date);}catch(error){happinessError=error.message;}
+      this.diaryDrafts.set(key, { text, base: text, dirty: false, happiness, happinessError });
     } catch (error) {
       this.diaryDrafts.set(key, { error: error.message });
     }
@@ -1216,8 +1306,13 @@ class DailyTimeListPlugin extends Plugin {
     this.renderLifeEntryHeader(checkin, date, draft, (value) => this.selectLifeDate(value));
     const update = (change) => this.updateLifeCheckin(date, change);
     const stateSection = checkin.createDiv({ cls: "time-list-life-state-section" });
-    stateSection.createDiv({ cls: "time-list-life-subhead" }).createEl("strong", { text: "作息与状态" });
+    const stateHead = stateSection.createDiv({ cls: "time-list-life-subhead" });
+    stateHead.createEl("strong", { text: "作息与状态" });
+    const periodButton = stateHead.createEl("button", { cls: "time-list-life-period-toggle" + (record.menstruating ? " is-active" : ""), attr: { type: "button", "aria-label": "经期中", "aria-pressed": String(record.menstruating), title: record.menstruating ? "经期中 · 点击取消" : "点击记录经期" } });
+    appendInlineIcon(periodButton, "droplet");
+    periodButton.addEventListener("click", () => update((next) => { next.menstruating = !next.menstruating; }));
     const states = stateSection.createDiv({ cls: "time-list-life-states" });
+    this.renderSleepCheckin(states, date, record);
     this.renderLifeChoices(states, "精力", record.energyLevel, LIFE_ENERGY_LEVELS, (value) => update((next) => { next.energyLevel = value; }));
     const emotions = states.createDiv({ cls: "time-list-life-choice-row", attr: { role: "group", "aria-label": "情绪" } });
     emotions.createSpan({ cls: "time-list-life-choice-label", text: "情绪" });
@@ -1229,8 +1324,9 @@ class DailyTimeListPlugin extends Plugin {
       }), { emotionFace: key });
     }
     if (record.emotions.length > 1) emotions.createSpan({ cls: "time-list-life-chart-note", text: `旧多选记录：${LIFE_EMOTION_OPTIONS.filter(([key]) => record.emotions.includes(key)).map(([, label]) => label).join("、")}（重新选择后仅保留一项）` });
-    this.renderLifeChoices(states, date === today ? "昨晚熬夜了吗" : `${Number(shiftDateKey(date, -1).slice(5, 7))}/${Number(shiftDateKey(date, -1).slice(8))} 晚熬夜了吗`, record.lateNight, [[false, "没有熬夜"], [true, "熬夜了"]], (value) => update((next) => { next.lateNight = value; }), null);
-    this.renderLifeChoices(states, date === today ? "今天早起了吗" : "当天早起了吗", record.earlyRise, [[true, "早起了"], [false, "没有早起"]], (value) => update((next) => { next.earlyRise = value; }), null);
+
+
+
     const names = normalizeDailyCheckins([...this.getLifeCheckinOptions(), ...(date < today ? record.checkins : [])]);
     const checkinFile = normalizeFileInput(this.settings.lifeCheckinFile);
     const habitSection = checkin.createDiv({ cls: "time-list-life-habits" });
@@ -1300,15 +1396,73 @@ class DailyTimeListPlugin extends Plugin {
     this.renderLifeOverview(monthCard, date);
   }
 
+  sleepRecordForDate(date) {
+    return this.lifeDrafts.get(this.diaryDraftKey(date)) || this.getLifeRecord(date);
+  }
+
+  recordSleepTap(kind, now = new Date()) {
+    const date = toDateKey(now);
+    const time = pad2(now.getHours()) + ":" + pad2(now.getMinutes());
+    const target = kind === "sleepTime" ? sleepCheckinDate(now) : date;
+    const record = this.sleepRecordForDate(target);
+    const nextTime = record[kind] ? "" : time;
+    if (kind === "sleepTime" && nextTime && target === date && record.wakeTime && time > record.wakeTime) {
+      notice("今天已经记录起床，下一晚睡觉请在今晚记录。");
+      return;
+    }
+    if (kind === "wakeTime" && nextTime && record.sleepTime && timeToMinutes(record.sleepTime) < 12 * 60 && time < record.sleepTime) {
+      notice("起床时间不能早于当天睡觉时间，请核对记录。");
+      return;
+    }
+    return this.updateLifeCheckin(target, (next) => {
+      next[kind] = nextTime;
+      // Explicit legacy flags are retained unless the user replaces that exact record.
+      next[kind === "sleepTime" ? "lateNight" : "earlyRise"] = null;
+    });
+  }
+
+  renderSleepCheckin(states, date, record) {
+    const live = date === todayKey();
+    const target = live ? sleepCheckinDate(new Date()) : date;
+    const sleepRecord = target === date ? record : this.sleepRecordForDate(target);
+    const row = states.createDiv({ cls: "time-list-life-choice-row time-list-life-sleep-checkin", attr: { role: "group", "aria-label": "睡眠记录" } });
+    const heading = row.createDiv({ cls: "time-list-life-sleep-heading" });
+    heading.createSpan({ cls: "time-list-life-choice-label", text: "睡眠" });
+    const duration = getSleepMinutes(record.sleepTime, record.wakeTime);
+    if (duration) heading.createSpan({ cls: "time-list-life-sleep-duration", text: formatCompactMinutes(duration), attr: { title: "睡觉与起床两次记录之间的时长" } });
+    const buttons = row.createDiv({ cls: "time-list-life-sleep-buttons" });
+    for (const [kind, label, icon, value] of [["sleepTime", "睡觉", "moon", sleepRecord.sleepTime], ["wakeTime", "起床", "sunrise", record.wakeTime]]) {
+      const day = kind === "sleepTime" ? target : date;
+      const button = buttons.createEl("button", { cls: "time-list-life-chip" + (value ? " is-active" : ""), attr: { type: "button", "aria-label": label, title: live ? (value ? "点击撤销记录" : "点击记录当前时间") : "点击补记或修改时间" } });
+      appendInlineIcon(button, icon);
+      button.createSpan({ text: label + (value ? " " + value : "") });
+      button.addEventListener("click", () => {
+        if (live) return this.recordSleepTap(kind);
+        new TaskTextModal(this.app, "补记" + label + "时间", (value ? "已记录 " + value + "；" : "") + "输入 HH:mm，留空清除", async (raw) => {
+          const time = raw.trim();
+          if (time && !normalizeEntryTime(time)) { notice("请输入 24 小时制时间，如 22:30"); return; }
+          await this.updateLifeCheckin(day, (next) => { if (time || next[kind]) { next[kind] = time; next[kind === "sleepTime" ? "lateNight" : "earlyRise"] = null; } });
+        }).open();
+      });
+    }
+    if (target !== date && record.sleepTime) row.createSpan({ cls: "time-list-life-sleep-note", text: "昨晚 " + record.sleepTime + (record.wakeTime ? " – " + record.wakeTime : "") });
+    if (target !== date) {
+      const pending = this.lifeDrafts.get(this.diaryDraftKey(target));
+      if (pending?.error) {
+        const retry = row.createEl("button", { cls: "time-list-life-sleep-retry", text: "睡觉时间未保存 · 重试", attr: { type: "button", title: pending.error } });
+        retry.addEventListener("click", () => this.saveLifeCheckin(target, this.diaryDraftKey(target), pending));
+      }
+    }
+  }
+
   renderLifeEntryHeader(checkin, date, draft, selectDate, kind = "打卡") {
     const today = todayKey();
     const lifeKey = this.diaryDraftKey(date);
     const head = checkin.createDiv({ cls: "time-list-life-heading" });
-    const saved = !draft && this.lifeSavedFeedback?.key === lifeKey && this.lifeSavedFeedback.until > Date.now();
-    if (kind !== "饮食" && (draft || saved)) {
-      const status = head.createDiv({ cls: `time-list-life-save-status${draft?.error ? " is-error" : saved ? " is-saved" : ""}`, attr: { role: "status", "aria-live": "polite" } });
-      appendInlineIcon(status, draft?.error ? "circle-alert" : draft?.saving ? "loader-circle" : "circle-check");
-      status.createSpan({ text: draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : "已记录" });
+    if (kind !== "饮食" && draft?.error) {
+      const status = head.createDiv({ cls: "time-list-life-save-status is-error", attr: { role: "status", "aria-live": "polite" } });
+      appendInlineIcon(status, "circle-alert");
+      status.createSpan({ text: "未保存" });
     }
     const dateNav = checkin.createDiv({ cls: "time-list-life-date-nav" });
     addIconButton(dateNav, "chevron-left", `前一天${kind}`, () => selectDate(shiftDateKey(date, -1)));
@@ -1420,7 +1574,7 @@ class DailyTimeListPlugin extends Plugin {
     waterHead.createEl("strong", { text: "喝水" });
     const waterTotal = waterHead.createSpan({ cls: "time-list-meal-health-total" });
     const waterActions = water.createDiv({ cls: "time-list-meal-health-actions" });
-    for (const ml of [200, 250, 500]) {
+    for (const ml of [150, 350, 550]) {
       waterActions.createEl("button", { cls: "time-list-meal-health-button", text: "+" + ml + " mL", attr: { type: "button", "aria-label": "喝水 " + ml + " mL" } }).addEventListener("click", () => update((next) => {
         next.waterEntries.push({ ml, time: dailyEntryTime(date) });
       }));
@@ -1445,8 +1599,7 @@ class DailyTimeListPlugin extends Plugin {
       bowelTotal.setText(record.bowelTimes.length + " 次");
       undoWater.disabled = !record.waterEntries.length;
       undoBowel.disabled = !record.bowelTimes.length;
-      const saved = !draft && this.lifeSavedFeedback?.key === lifeKey;
-      status.setText(draft?.error ? "未保存" : draft?.saving ? "保存中" : draft ? "待保存" : saved ? "已记录" : "");
+      status.setText(draft?.error ? "未保存" : "");
       status.setAttribute?.("title", draft?.error || "");
       retry.disabled = !draft?.error;
       retry.style?.setProperty("visibility", draft?.error ? "visible" : "hidden");
@@ -1628,6 +1781,7 @@ class DailyTimeListPlugin extends Plugin {
       心情: { low: "frown", medium: "meh", high: "smile", calm: "cloud-sun", anxious: "heart-pulse", irritable: "angry", sad: "cloud-rain" },
       昨晚熬夜了吗: { false: "moon", true: "moon-star" },
       今天早起了吗: { true: "sunrise", false: "sun" },
+
     };
     const iconOptions = icons[label] || (label.endsWith("熬夜了吗") ? icons.昨晚熬夜了吗 : label.endsWith("早起了吗") ? icons.今天早起了吗 : {});
     for (const [key, text] of options) this.renderLifeChip(choices, text, value === key, () => onChange(value === key ? empty : key), { icon: iconOptions[key] });
@@ -1702,7 +1856,6 @@ class DailyTimeListPlugin extends Plugin {
 
   async saveLifeCheckin(date, key, draft) {
     if (draft.saving) { this.render(); return draft.pending; }
-    this.lifeSavedFeedback = null;
     draft.saving = true;
     draft.error = "";
     this.render();
@@ -1716,7 +1869,7 @@ class DailyTimeListPlugin extends Plugin {
           draft.base = next;
         } while (savedRevision !== draft.revision);
         this.lifeDrafts.delete(key);
-        this.showLifeSavedFeedback(key);
+        this.notifyRecord("已记录");
       } catch (error) {
         draft.error = error.message;
       } finally {
@@ -1727,19 +1880,9 @@ class DailyTimeListPlugin extends Plugin {
     return draft.pending;
   }
 
-  showLifeSavedFeedback(key) {
-    globalThis.clearTimeout?.(this.lifeSavedFeedbackTimer);
-    const feedback = { key, until: Date.now() + 2200 };
-    this.lifeSavedFeedback = feedback;
-    this.lifeSavedFeedbackTimer = globalThis.setTimeout?.(() => {
-      if (this.lifeSavedFeedback !== feedback) return;
-      this.lifeSavedFeedback = null;
-      if (this.currentTab === "records" && this.recordsTab === "meals" && this.mealView) this.mealView.sync();
-      // Update only the status so the timeout never interrupts a click or typing.
-      const status = this.view?.contentEl.querySelector(".time-list-life-save-status.is-saved");
-      if (!status) return;
-      status.remove();
-    }, 2200);
+  notifyRecord(message) {
+    this.recordNotice?.hide?.();
+    this.recordNotice = new Notice(message, 1600);
   }
 
   getLifeRecord(date) {
@@ -1902,6 +2045,7 @@ class DailyTimeListPlugin extends Plugin {
     const metric = this.getCalendarMetric();
     const card = parent.createDiv({ cls: "time-list-summary-card time-list-calendar-card" });
     const isTimelineView = metric === "study" && this.calendarPanelMode === "timeline";
+    const isAnalysisView = metric !== "study" && this.recordCalendarModes?.[metric] === "analysis";
     const toolbar = card.createDiv({ cls: "time-list-card-head time-list-calendar-toolbar" });
     const left = toolbar.createDiv({ cls: "time-list-inline-actions" });
     addIconButton(left, "chevron-left", isTimelineView ? "前一天" : "上个月", () => {
@@ -1915,7 +2059,7 @@ class DailyTimeListPlugin extends Plugin {
       this.render();
     });
     const title = toolbar.createDiv({ cls: "time-list-calendar-title" });
-    appendInlineIcon(title, isTimelineView ? "history" : "calendar");
+    appendInlineIcon(title, isTimelineView ? "history" : isAnalysisView ? "chart-column" : "calendar");
     title.createEl("strong", {
       text: isTimelineView ? formatCalendarDetailTitle(this.summaryFocusDate) : formatMonthTitle(this.summaryMonth),
     });
@@ -1929,6 +2073,9 @@ class DailyTimeListPlugin extends Plugin {
         this.render();
       }
     );
+    if(metric!=="study")addIconButton(right,isAnalysisView?"calendar":"chart-column",isAnalysisView?"切换到月历":"切换到分析",()=>{
+      (this.recordCalendarModes ||= {})[metric]=isAnalysisView?"month":"analysis";this.render();
+    });
     addIconButton(right, "rotate-ccw", isTimelineView ? "回到今天" : "回到本月", () => {
       this.summaryMonth = monthKey(todayKey());
       this.summaryFocusDate = todayKey();
@@ -1951,7 +2098,7 @@ class DailyTimeListPlugin extends Plugin {
     }
 
     if (metric !== "study") {
-      this.renderRecordMonth(card, metric);
+      if(isAnalysisView)this.renderRecordAnalysis(card,metric);else this.renderRecordMonth(card, metric);
       return;
     }
 
@@ -2043,12 +2190,225 @@ class DailyTimeListPlugin extends Plugin {
     });
   }
 
+  renderRecordAnalysis(parent,metric){
+    const dates=getDatesInMonth(this.summaryMonth).filter(date=>date<=todayKey());
+    const body=parent.createDiv({cls:"time-list-record-analysis"});
+    const money=cents=>"¥"+expenseModel.formatCents(cents);
+    const decimal=value=>String(Math.round(value*10)/10);
+    const section=(title,icon,value="")=>{const box=body.createDiv({cls:"time-list-record-analysis-section"});const head=this.renderReviewHeader(box,title,icon);if(value)head.createEl("strong",{cls:"time-list-record-analysis-head-value",text:value});return box;};
+    const note=(box,text)=>box.createDiv({cls:"time-list-record-analysis-note",text});
+    const mini=(box,rows)=>{
+      if(!rows.length)return;
+      const grid=box.createDiv({cls:"time-list-record-analysis-mini"});
+      for(const [label,value] of rows){const item=grid.createDiv();item.createEl("strong",{text:value});item.createSpan({text:label});}
+    };
+    const color=(row,i,colors)=>colors?colors(row,i):PIE_COLORS[i%PIE_COLORS.length];
+    const ring=(box,rows,total,center,caption,formatter,colors,changes)=>{
+      if(!rows.length||total<=0){note(box,"暂无记录");return;}
+      const layout=box.createDiv({cls:"time-list-record-analysis-ring-layout"});
+      let offset=0;
+      const stops=rows.map((row,i)=>{const from=offset;offset+=total>0?row.value/total*100:0;return color(row,i,colors)+" "+from+"% "+offset+"%";});
+      const graphic=layout.createDiv({cls:"time-list-record-analysis-ring",attr:{role:"img","aria-label":rows.map(row=>row.label+" "+formatter(row)).join("，")}});
+      graphic.createDiv({cls:"time-list-record-analysis-ring-disc",attr:{style:"background:conic-gradient("+stops.join(",")+")"}});
+      const middle=graphic.createDiv({cls:"time-list-record-analysis-ring-center"});
+      middle.createEl("strong",{text:center});middle.createSpan({text:caption});
+      const list=layout.createDiv({cls:"time-list-record-analysis-ring-legend"});
+      rows.forEach((row,i)=>{
+        const item=list.createDiv({cls:"time-list-record-analysis-legend-row"});
+        item.createSpan({cls:"time-list-record-analysis-dot",attr:{style:"background:"+color(row,i,colors)}});
+        item.createSpan({cls:"time-list-record-analysis-legend-label",text:row.label});
+        const value=item.createDiv({cls:"time-list-record-analysis-legend-value"});
+        value.createEl("strong",{text:formatter(row)+" · "+formatPercent(row.value,total)});
+        if(changes?.has(row.label)){
+          const delta=changes.get(row.label);
+          value.createSpan({cls:"time-list-expense-category-change"+(delta>0?" is-up":delta<0?" is-down":""),text:(delta>0?"+":delta<0?"−":"")+money(Math.abs(delta)),attr:{title:"与上月同期已记金额比较"}});
+        }
+      });
+    };
+    const progress=(box,rows,total,formatter,colors)=>{
+      if(!rows.length){note(box,"暂无评价");return;}
+      const list=box.createDiv({cls:"time-list-record-analysis-progress"});
+      rows.forEach((row,i)=>{
+        const item=list.createDiv({cls:"time-list-record-analysis-progress-row"});
+        const label=item.createDiv({cls:"time-list-record-analysis-progress-label"});
+        label.createSpan({text:row.label});
+        label.createEl("strong",{text:formatter(row)+" · "+formatPercent(row.value,total)});
+        const track=item.createDiv({cls:"time-list-review-track",attr:{role:"progressbar","aria-label":row.label,"aria-valuemin":"0","aria-valuemax":"100","aria-valuenow":String(total?Math.round(row.value/total*100):0)}});
+        track.createDiv({cls:"time-list-review-fill",attr:{style:"width:"+(total?row.value/total*100:0)+"%;background:"+color(row,i,colors)}});
+      });
+    };
+    const trend=(box,daily,peak,formatter,stacked=false)=>{
+      if(!daily.some(day=>day.amount!==null)){note(box,"暂无记录");return;}
+      const detail=note(box,"点击日期查看记录");
+      const plot=box.createDiv({cls:"time-list-record-analysis-trend",attr:{style:"--day-count:"+daily.length}});
+      daily.forEach((day,i)=>{
+        const label=day.date+" · "+(day.error?"读取失败":day.amount===null?"无记录":formatter(day.amount));
+        const item=plot.createEl("button",{cls:"time-list-record-analysis-day"+(day.error?" is-error":day.amount===null?" is-missing":""),attr:{type:"button",title:label,"aria-label":label}});
+        const barBox=item.createDiv({cls:"time-list-record-analysis-day-track"});
+        if(day.amount!==null){
+          const fill=barBox.createDiv({cls:"time-list-record-analysis-day-fill",attr:{style:"height:"+(peak?day.amount/peak*100:0)+"%"}});
+          if(day.amount>0){
+            if(stacked){fill.createDiv({cls:"is-variable",attr:{style:"flex:"+day.variable}});fill.createDiv({cls:"is-fixed",attr:{style:"flex:"+day.fixed}});}
+            else fill.createDiv({cls:"is-variable",attr:{style:"flex:1"}});
+          }else fill.addClass("is-zero");
+        }else if(day.error)barBox.createSpan({text:"!"});
+        item.createSpan({text:i===0||((i+1)%5===0&&daily.length-i>2)||i===daily.length-1?String(i+1):""});
+        item.addEventListener("click",()=>detail.setText(label+(stacked&&day.amount!==null?" · 固定 "+money(day.fixed):"")));
+      });
+    };
+    // Full-month vertical columns with a readable duration scale on the right.
+    const sportBars=(box,daily)=>{
+      const points=daily.map((day,index)=>({index,date:day.date,value:day.minutes})).filter(day=>Number.isFinite(day.value)&&day.value>0);
+      const max=Math.max(0,...points.map(day=>day.value));
+      const interval=[5,10,15,20,30,45,60,90,120,180,240,360,480].find(value=>value>=max/3)||Math.ceil(max/180)*60;
+      const peak=interval*3;
+      if(!points.length)note(box,"暂无运动记录");
+      const left=8,right=288,top=22,bottom=125,width=330;
+      const cell=(right-left)/Math.max(1,daily.length),barWidth=Math.max(2,cell*.72);
+      const x=index=>left+(index+.5)*cell,y=value=>bottom-(bottom-top)*value/peak,n=value=>Number(value.toFixed(2));
+      const axis=[0,interval,interval*2,peak].map(value=>'<line class="time-list-sport-grid" x1="'+left+'" x2="'+right+'" y1="'+n(y(value))+'" y2="'+n(y(value))+'"/><text class="time-list-sport-axis-text" x="'+(right+6)+'" y="'+n(y(value)+3)+'">'+(value?formatCompactMinutes(value):"0")+'</text>').join("");
+      const dates=daily.map((_,i)=>i===0||(i+1)%5===0&&daily.length-i>2||i===daily.length-1?'<text class="time-list-sport-axis-text" text-anchor="middle" x="'+n(x(i))+'" y="141">'+(i+1)+'</text>':"").join("");
+      const bars=points.map(point=>{const h=bottom-y(point.value),label=point.date+" · "+formatCompactMinutes(point.value);return '<rect class="time-list-sport-column" data-sport-index="'+point.index+'" role="button" tabindex="0" aria-pressed="false" aria-label="'+label+'" x="'+n(x(point.index)-barWidth/2)+'" y="'+n(y(point.value))+'" width="'+n(barWidth)+'" height="'+n(h)+'" rx="'+n(Math.min(barWidth/2,h/2))+'"><title>'+label+'</title></rect>';}).join("");
+      const chart=box.createDiv({cls:"time-list-record-analysis-sport-chart"});
+      chart.innerHTML='<svg viewBox="0 0 '+width+' 149" role="img" aria-label="整月每日运动时长柱状图">'+axis+bars+dates+'<text class="time-list-sport-selected-label" visibility="hidden" text-anchor="middle"></text></svg>';
+      const selected=chart.querySelector?.(".time-list-sport-selected-label"),columns=chart.querySelectorAll?.("[data-sport-index]")||[];
+      for(const bar of columns){
+        const index=Number(bar.getAttribute("data-sport-index")),point=points.find(p=>p.index===index);
+        const select=()=>{
+          if(!point||!selected)return;
+          for(const item of columns){item.classList?.toggle("is-selected",item===bar);item.setAttribute("aria-pressed",String(item===bar));}
+          selected.textContent=formatCompactMinutes(point.value);
+          selected.setAttribute("x",String(n(Math.max(16,Math.min(right-10,x(point.index))))));
+          selected.setAttribute("y",String(n(y(point.value)-5)));
+          selected.setAttribute("visibility","visible");
+        };
+        bar.addEventListener("click",select);bar.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();select();}});
+      }
+    };
+    // Plot recorded water amounts on their real calendar dates. Dashed links
+    // merely connect separated observations; missing days never receive points.
+    const waterLine=(box,daily)=>{
+      const points=daily.map((day,index)=>({index,date:day.date,value:day.amount})).filter(day=>Number.isFinite(day.value)&&day.value>=0);
+      const last=points.at(-1);
+      const detail=note(box,last?last.date+" · "+last.value+" mL":"暂无饮水记录");
+      const max=Math.max(0,...points.map(p=>p.value)),step=max<=500?100:max<=2000?250:500,peak=Math.max(step,Math.ceil(max/step)*step);
+      const left=34,right=320,top=11,bottom=105,width=330;
+      const x=i=>left+(right-left)*i/Math.max(1,daily.length-1),y=v=>bottom-(bottom-top)*v/peak;
+      const n=value=>Number(value.toFixed(2));
+      const axis=[0,peak/2,peak].map(v=>'<line class="time-list-water-grid" x1="'+left+'" x2="'+right+'" y1="'+n(y(v))+'" y2="'+n(y(v))+'"/><text class="time-list-water-axis-text" x="'+(left-5)+'" y="'+n(y(v)+3)+'" text-anchor="end">'+Math.round(v)+'</text>').join("");
+      const dates=daily.map((_,i)=>i===0||((i+1)%5===0&&daily.length-i>2)||i===daily.length-1?'<text class="time-list-water-axis-text" text-anchor="middle" x="'+n(x(i))+'" y="121">'+(i+1)+'</text>':"").join("");
+      const links=points.slice(1).map((point,i)=>{const prev=points[i];return '<line class="time-list-water-line'+(point.index-prev.index>1?' is-gap':'')+'" x1="'+n(x(prev.index))+'" y1="'+n(y(prev.value))+'" x2="'+n(x(point.index))+'" y2="'+n(y(point.value))+'"/>';}).join("");
+      const dots=points.map(p=>'<circle class="time-list-water-point" data-water-index="'+p.index+'" tabindex="0" role="button" aria-label="'+p.date+' · '+p.value+' mL" cx="'+n(x(p.index))+'" cy="'+n(y(p.value))+'" r="3.2"><title>'+p.date+' · '+p.value+' mL</title></circle>').join("");
+      const chart=box.createDiv({cls:"time-list-record-analysis-water-line"});
+      chart.innerHTML='<svg viewBox="0 0 '+width+' 128" role="img" aria-label="整月饮水量折线图，缺失日期没有数据点">'+axis+dates+links+dots+'</svg>';
+      for(const dot of chart.querySelectorAll?.("[data-water-index]")||[]){
+        const index=Number(dot.getAttribute("data-water-index")),point=points.find(p=>p.index===index);
+        const select=()=>{if(point)detail.setText(point.date+" · "+point.value+" mL");};
+        dot.addEventListener("click",select);dot.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();select();}});
+      }
+    };
+    const cumulative=(box,comparison)=>{
+      if(!comparison.days){note(box,"暂无可对比日期");return;}
+      const legend=box.createDiv({cls:"time-list-expense-compare-legend"});
+      for(const [key,label,result] of [["current","本月",comparison.current],["previous","上月",comparison.previous]]){
+        const chip=legend.createDiv({cls:"is-"+key});
+        chip.createSpan({text:label});
+        chip.createEl("strong",{text:result.days?money(result.total):"—"});
+      }
+      if(comparison.comparable){
+        const change=comparison.delta;
+        note(box,"1—"+comparison.days+" 日已记消费 · "+(change>0?"多 "+money(change):change<0?"少 "+money(-change):"持平"));
+      }else note(box,"1—"+comparison.days+" 日 · "+(comparison.current.errors||comparison.previous.errors?"有记录读取失败，暂不比较":"记录不足，暂不比较"));
+      const all=[...comparison.currentSeries,...comparison.previousSeries].filter(point=>Number.isFinite(point.amount));
+      if(!all.length)return;
+      const peak=Math.max(0,...all.map(point=>point.amount));
+      const target=Math.max(100,peak/3),magnitude=10**Math.floor(Math.log10(target));
+      const step=([1,2,2.5,5,10].find(v=>v*magnitude>=target)||10)*magnitude,ceiling=step*3;
+      const left=39,right=320,top=10,bottom=110,width=330;
+      const x=i=>left+(right-left)*i/Math.max(1,comparison.days-1),y=v=>bottom-(bottom-top)*v/ceiling,n=v=>Number(v.toFixed(2));
+      const axis=[0,step,step*2,ceiling].map(v=>'<line class="time-list-water-grid" x1="'+left+'" x2="'+right+'" y1="'+n(y(v))+'" y2="'+n(y(v))+'"/><text class="time-list-water-axis-text" x="'+(left-5)+'" y="'+n(y(v)+3)+'" text-anchor="end">'+(v>=1000000?(Math.round(v/10000)/100)+"万":Math.round(v/100))+'</text>').join("");
+      const ticks=Array.from({length:comparison.days},(_,i)=>i===0||((i+1)%5===0&&comparison.days-i>2)||i===comparison.days-1?'<text class="time-list-water-axis-text" text-anchor="middle" x="'+n(x(i))+'" y="127">'+(i+1)+'</text>':"").join("");
+      const series=(points,key)=>{
+        const valid=points.filter(p=>Number.isFinite(p.amount));
+        const links=valid.slice(1).map((point,i)=>{const prev=valid[i];return '<line class="time-list-expense-compare-line is-'+key+(point.index-prev.index>1?' is-gap':'')+'" x1="'+n(x(prev.index))+'" y1="'+n(y(prev.amount))+'" x2="'+n(x(point.index))+'" y2="'+n(y(point.amount))+'"/>';}).join("");
+        const dots=valid.map(p=>'<circle class="time-list-expense-compare-dot is-'+key+'" cx="'+n(x(p.index))+'" cy="'+n(y(p.amount))+'" r="2.6"><title>'+p.date+' · '+money(p.amount)+'</title></circle>').join("");
+        return links+dots;
+      };
+      const chart=box.createDiv({cls:"time-list-expense-cumulative-chart"});
+      chart.innerHTML='<svg viewBox="0 0 '+width+' 134" role="img" aria-label="本月与上月同期累计已记录消费，未记录日期不绘制点">'+axis+ticks+series(comparison.previousSeries,"previous")+series(comparison.currentSeries,"current")+'</svg>';
+      const hasGap=series=>{const valid=series.filter(point=>point.amount!==null);return valid.some((point,i)=>i>0&&point.index-valid[i-1].index>1);};
+      if(hasGap(comparison.currentSeries)||hasGap(comparison.previousSeries))box.createDiv({cls:"time-list-record-analysis-note",text:"虚线为未记录日期间隔"});
+    };
+    if(this.fileReadError){note(body,"日记读取失败，请先刷新核对。");return;}
+    if(metric==="expenses"){
+      const data=recordAnalysis.expenses(dates,this.expenseSnapshots);
+      const previousDates=getDatesInMonth(shiftMonthKey(this.summaryMonth,-1));
+      const comparison=recordAnalysis.expenseComparison(dates,previousDates,this.expenseSnapshots);
+      const changes=new Map(comparison.changes.map(row=>[row.label,row.delta]));
+      const budget=section("消费预算","wallet");
+      this.renderExpenseBudget(budget,this.summaryMonth,data.days?data.total:null,true);
+      const category=section("消费分类","chart-pie");
+      ring(category,data.categories,data.total,money(data.total),"已记消费",row=>money(row.value),undefined,changes);
+      if(comparison.comparable){
+        const absent=comparison.changes.filter(row=>!data.categories.some(category=>category.label===row.label)&&row.delta<0);
+        if(absent.length){
+          const list=category.createDiv({cls:"time-list-expense-compare-absent"});
+          for(const row of absent){const line=list.createDiv();line.createSpan({text:row.label});line.createSpan({text:"−"+money(-row.delta),cls:"time-list-expense-category-change is-down"});}
+        }
+        if(comparison.changes.length)note(category,"增减为 1—"+comparison.days+" 日同期已记金额");
+      }
+
+      if(data.days&&!data.categories.length)mini(category,[["已记消费",money(data.total)]]);
+      if(data.errors)note(category,data.errors+" 天读取失败，合计不完整");
+      const daily=section("每日消费趋势","chart-column");
+      trend(daily,data.daily,data.peak,money,true);
+      if(data.days){
+        const key=daily.createDiv({cls:"time-list-record-analysis-trend-key"});
+        key.createSpan({cls:"is-variable",text:"其他 "+money(data.variable)});
+        key.createSpan({cls:"is-fixed",text:"固定 "+money(data.fixed)});
+        mini(daily,[["记录日均",money(Math.round(data.total/data.days))],["消费笔数",data.transactions+" 笔"],["记录天数",data.days+" 天"]]);
+      }
+      const compare=section("同期累计消费","chart-no-axes-combined");
+      cumulative(compare,comparison);
+      return;
+    }
+    const data=recordAnalysis.exerciseDiet(dates,this.exerciseSnapshots,date=>this.getLifeRecord(date));
+    const sport=section("运动概览","dumbbell",data.sessions?formatCompactMinutes(data.minutes):"");
+    if(data.exerciseErrors||data.activityErrors)note(sport,"部分运动记录读取失败，合计不完整");
+    const sportByDate=new Map(data.daily.map(day=>[day.date,day]));
+    const sportMonth=getDatesInMonth(this.summaryMonth).map(date=>sportByDate.get(date)||{date,minutes:null});
+    sportBars(sport,sportMonth);
+    if(data.stepDays)mini(sport,[["日均步数 · "+data.stepDays+" 天",Math.round(data.steps/data.stepDays)+" 步"]]);
+    const diet=section("饮食概览","utensils");
+    ring(diet,data.sources.map(row=>({...row,label:lifeMealSourceText(row.label)})),data.meals,data.meals+" 餐","已记录 / "+data.possibleMeals+" 餐",row=>row.value+" 餐");
+    const balance=diet.createDiv({cls:"time-list-record-analysis-subtitle time-list-record-analysis-balance"});
+    balance.createSpan({text:"饮食均衡"});
+    const dominant=data.qualities[0],tied=dominant&&data.qualities[1]?.value===dominant.value;
+    if(dominant){
+      const key=tied?"mixed":dominant.label;
+      const face={balanced:"smile",lowVeg:"leaf",lowProtein:"egg",heavy:"flame",quick:"sandwich",mixed:"meh"}[key]||"meh";
+      const description=tied?"多种饮食评价并列":lifeMealQualityText(key)+" "+formatPercent(dominant.value,data.rated);
+      const badge=balance.createSpan({cls:"time-list-food-quality-face is-"+key,attr:{role:"img",title:description,"aria-label":description}});
+      appendInlineIcon(badge,face);
+    }
+
+    progress(diet,data.qualities.map(row=>({...row,key:row.label,label:lifeMealQualityText(row.label)})),data.rated,row=>row.value+" 餐",(row,i)=>row.key==="balanced"?"#557c69":PIE_COLORS[(i+1)%PIE_COLORS.length]);
+    const calories=[];
+    if(data.calorieMeals)calories.push(["已记热量 · "+data.calorieMeals+" 餐",decimal(data.calories)+" kcal"]);
+    if(data.fullDays)calories.push(["完整三餐日均 · "+data.fullDays+" 天",decimal(data.fullCalories/data.fullDays)+" kcal"]);
+    mini(diet,calories);
+    const water=section("每日饮水量","droplets","mL");
+    const waterByDate=new Map(data.waterDaily.map(day=>[day.date,day]));
+    const waterMonth=getDatesInMonth(this.summaryMonth).map(date=>waterByDate.get(date)||{date,amount:null,future:date>todayKey()});
+    waterLine(water,waterMonth);
+  }
+
   getCalendarRecordDay(date, metric) {
     if (metric === "expenses") {
       const snapshot = this.expenseSnapshots?.get(date);
       if (snapshot?.error) return { error: snapshot.error };
       try {
-        return { amount: snapshot?.exists ? expenseModel.total(snapshot.records) : null };
+        return { amount: snapshot?.exists ? expenseModel.total(snapshot.records) : null, regret: snapshot?.exists ? expenseModel.total(snapshot.records.filter(record=>record.review==="regret")) : 0, worth: snapshot?.exists ? expenseModel.total(snapshot.records.filter(record=>record.review==="worth")) : 0 };
       } catch (error) { return { error: error.message }; }
     }
     const snapshot = this.exerciseSnapshots?.get(date);
@@ -2074,6 +2434,7 @@ class DailyTimeListPlugin extends Plugin {
     header.createSpan({ text: isExpense ? "本月消费" : "本月运动" });
     header.createEl("strong", { text: amountInvalid ? "金额过大" : valid.length ? (isExpense ? money(total) : formatCompactMinutes(Math.round(total * 100) / 100)) : "—" });
     if (errors) header.createSpan({ cls: "time-list-record-month-warning", text: errors + "天记录无法读取，合计不完整" });
+    if(isExpense)this.renderExpenseBudget(card,this.summaryMonth,total,false);
     const weekHead = card.createDiv({ cls: "time-list-calendar-weekhead" });
     WEEKDAY_SHORT.forEach((day) => weekHead.createDiv({ cls: "time-list-calendar-weekday", text: day }));
     const grid = card.createDiv({ cls: "time-list-calendar-grid time-list-record-month-grid " + (isExpense ? "is-expense" : "is-exercise") });
@@ -2082,10 +2443,31 @@ class DailyTimeListPlugin extends Plugin {
       const day = data.get(date);
       const value = day.error ? "读取失败" : isExpense ? (day.amount === null ? "" : money(day.amount)) : day.minutes > 0 ? formatCompactMinutes(day.minutes) : "";
       const projects = day.projects || [];
-      const description = day.error || [value || "无记录", ...projects.map((project) => project.name + " " + formatCompactMinutes(project.minutes))].join(" · ");
-      const cell = grid.createDiv({ cls: ["time-list-calendar-cell", "time-list-record-month-cell", date === todayKey() ? "is-today" : ""].filter(Boolean).join(" "), attr: { title: date + " · " + description, "aria-label": date + " " + description, "data-date": date } });
-      cell.createDiv({ cls: "time-list-calendar-date", text: String(Number(date.slice(8))) });
+      const life = isExpense ? null : this.getLifeRecord(date);
+      const bowelCount = life?.bowelTimes?.length || 0;
+      const menstruating = Boolean(life?.menstruating);
+      const budget=isExpense&&!day.error&&date<=todayKey()?recordAnalysis.budgetStatus(day.amount,this.getMonthlyExpenseBudget(this.summaryMonth),dates.length):null;
+      const description = (day.error || [value || "无运动/消费记录", ...projects.map((project) => project.name + " " + formatCompactMinutes(project.minutes))].join(" · ")) + (bowelCount ? " · 排便 " + bowelCount + " 次" : "") + (menstruating ? " · 经期" : "") + (isExpense && day.worth > 0 ? " · 值得 "+money(day.worth) : "") + (isExpense && day.regret > 0 ? " · 不值得 "+money(day.regret) : "") + (budget?" · "+(budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内"):"");
+      const cell = grid.createDiv({ cls: ["time-list-calendar-cell", "time-list-record-month-cell", date === todayKey() ? "is-today" : "", menstruating ? "is-menstruating" : ""].filter(Boolean).join(" "), attr: { title: date + " · " + description, "aria-label": date + " " + description, "data-date": date } });
+      const dateLabel=cell.createDiv({ cls: "time-list-calendar-date"+(bowelCount||budget?" time-list-calendar-date-with-icon":""), text: String(Number(date.slice(8))) });
+      if(bowelCount)dateLabel.createSpan({cls:"time-list-calendar-bowel-icon",text:"💩",attr:{title:"排便 "+bowelCount+" 次","aria-label":"排便 "+bowelCount+" 次"}});
+      if(budget){const status=dateLabel.createSpan({cls:"time-list-calendar-budget-icon"+(budget.over?" is-over":""),attr:{title:budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内","aria-label":budget.over?"超预算":"预算内"}});appendInlineIcon(status,budget.over?"frown":"piggy-bank");}
       if (value) cell.createDiv({ cls: "time-list-record-month-value" + (day.error ? " is-error" : ""), text: value });
+      if(isExpense && date<=todayKey()){
+        for(const [review,label,icon] of [["worth","值得","heart"],["regret","不值得","heart-crack"]]){
+          if(!(day[review]>0))continue;
+          const amount=money(day[review]).replace(/\.00$/,"");
+          const button=cell.createEl("button",{cls:"time-list-calendar-review is-"+review,attr:{type:"button",title:label+" "+money(day[review])+" · 点击查看当天消费","aria-label":"查看 "+date+" "+label+"的消费 "+money(day[review])}});
+          appendInlineIcon(button,icon);
+          button.createSpan({text:amount});
+          button.addEventListener("click",()=>{
+            const folder=this.settings.dailyFolder;
+            if(!this.expenseUI||this.expenseUI.folder!==folder)this.expenseUI={folder,date,days:new Map()};
+            else this.expenseUI.date=date;
+            this.currentTab="records";this.recordsTab="expenses";this.render();
+          });
+        }
+      }
       for (const project of projects) {
         cell.createDiv({ cls: "time-list-calendar-project-tag", text: project.name, attr: { style: "--project-color:" + exerciseModel.projectColor(project.name), title: project.name + " · " + formatCompactMinutes(project.minutes) } });
       }
@@ -2434,7 +2816,7 @@ class DailyTimeListPlugin extends Plugin {
     try {
       await this.queueFileOperation(() => this.reloadFileState());
       for (const [key, draft] of this.diaryDrafts || []) {
-        if (!draft.dirty && !draft.saving && !draft.loading) this.diaryDrafts.delete(key);
+        if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving) this.diaryDrafts.delete(key);
       }
       this.render();
       if (!silent || this.expenseConfigNeedsGeneration) await this.generateRecurringExpenses();
@@ -2843,7 +3225,7 @@ function getRecordCalloutGaps(markdown, hidden = getTaskMetadataEditorRanges(mar
   const eligible = maskNonTaskLines(lines);
   const offsets = []; let at = 0;
   for (const line of lines) { offsets.push(at); at += line.length + 1; }
-  const header = /^> \[!time-list-(?:life|exercise|expenses)\] (?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?\s*$/;
+  const header = /^> \[!time-list-(?:life|exercise|expenses)\] (?:日记|幸福时刻|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?\s*$/;
   const headings = eligible.flatMap((line, i) => header.test(line) ? [i] : []);
   const gaps = [];
   for (let n = 1; n < headings.length; n++) {
@@ -2901,7 +3283,7 @@ function recordFooterRanges(markdown,hidden=getTaskMetadataEditorRanges(markdown
   const lines=String(markdown).split("\n"),offsets=[];let pos=0;
   for(const line of lines){offsets.push(pos);pos+=line.length+1;}
   const eligible=maskNonTaskLines(lines),result=[];
-  const header=/^> \[!time-list-(?:life|exercise|expenses)\] (?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?\s*$/;
+  const header=/^> \[!time-list-(?:life|exercise|expenses)\] (?:日记|幸福时刻|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?\s*$/;
   const isFooter=i=>/^\s*<!-- (?:daily-life-log:(?:exercise:(?:data |end)|activity:end|expenses:(?:end|skipped ))|time-list:end)/.test(eligible[i]||"")&&hidden.some(r=>r.from<=offsets[i]&&r.to>=offsets[i]+lines[i].replace(/\r$/,"").length);
   for(let i=0;i<lines.length;i++){
     if(!header.test(eligible[i]))continue;
@@ -4203,6 +4585,26 @@ function diaryRecordBlockPattern(date) {
   return new RegExp(`^> \\[!${escapeRegExp(DIARY_CALLOUT_TYPE)}\\] 日记 · ${escapeRegExp(date)}[\\t ]*(?:\\r?\\n>[^\\r\\n]*)*`, "m");
 }
 
+function happinessRecordRange(markdown,date){
+  return visibleCallout.locateVisible(markdown,"> [!time-list-life] 幸福时刻 · "+date,"<!-- daily-life-log:happiness:start -->","<!-- daily-life-log:happiness:end -->");
+}
+function parseHappinessRecordBlock(markdown,date){
+  const range=happinessRecordRange(markdown,date);
+  if(!range)return [];
+  return String(markdown).slice(range.start,range.end).split(/\r?\n/).slice(1).filter(line=>line.trim()!==">"&&line.trim()).map(line=>{
+    const match=/^> - (?:(?:\*\*((?:[01]\d|2[0-3]):[0-5]\d)\*\* · ))?(.+)$/.exec(line);
+    if(!match||!match[2].trim())throw Error("幸福时刻正文格式无法识别，请核对日记");
+    return {time:match[1]||"",text:match[2].trim()};
+  });
+}
+function replaceHappinessRecordBlock(markdown,records,date){
+  parseHappinessRecordBlock(markdown,date);
+  const range=happinessRecordRange(markdown,date);
+  const nl=String(markdown).includes("\r\n")?"\r\n":"\n";
+  const lines=records.map(record=>{const text=String(record.text||"").replace(/[\r\n]+/g," ").trim();if(!text)throw Error("幸福时刻不能为空");return "> - "+(normalizeEntryTime(record.time)?"**"+record.time+"** · ":"")+text;});
+  return visibleCallout.replaceBlock(String(markdown),range,lines.length?["> [!time-list-life] 幸福时刻 · "+date,...lines].join(nl):"");
+}
+
 function parseDiaryRecordBlock(markdown, date) {
   const block = diaryRecordBlockPattern(date).exec(String(markdown || ""))?.[0];
   if (!block) return "";
@@ -4266,6 +4668,7 @@ function normalizeLifeRecord(record = {}) {
     earlyRise: typeof record?.earlyRise === "boolean" ? record.earlyRise : null,
     exercised: typeof record?.exercised === "boolean" ? record.exercised : null,
     footBath: record?.footBath === true,
+    menstruating: record?.menstruating === true,
     checkins: normalizeDailyCheckins(record?.checkins),
     energy: ["low", "medium", "high"].includes(record?.energy) ? record.energy : "",
     energyState: LIFE_ENERGY_STATES.some(([key]) => key === record?.energyState) ? record.energyState : "",
@@ -4292,6 +4695,10 @@ function normalizeLifeRecord(record = {}) {
 }
 
 function normalizeEntryTime(value) { return typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : ""; }
+function sleepCheckinDate(now) {
+  const date = toDateKey(now);
+  return now.getHours() >= 12 ? shiftDateKey(date, 1) : date;
+}
 function dailyEntryTime(date) {
   if (date !== todayKey()) return "";
   const now = new Date();
@@ -4325,7 +4732,7 @@ function normalizeLifeTime(value) {
 
 function hasLifeRecord(record) {
   const normalized = normalizeLifeRecord(record);
-  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.waterEntries.length || normalized.bowelTimes.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
+  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.menstruating || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.waterEntries.length || normalized.bowelTimes.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
     const meal = normalized.meals[key];
     return meal.source || meal.quality;
   }));
@@ -4377,6 +4784,7 @@ function buildLifeRecordBlock(record, date) {
   if (normalized.earlyRise !== null) lines.push(`> 今天早起：${normalized.earlyRise ? "是" : "否"}`);
   if (normalized.exercised !== null) lines.push(`> 运动打卡：${normalized.exercised ? "已完成" : "未完成"}`);
   if (normalized.footBath) lines.push("> 泡脚：已完成");
+  if (normalized.menstruating) lines.push("> 经期：是");
   if (normalized.checkins.length) lines.push(`> 每日打卡：${JSON.stringify(normalized.checkins)}`);
   return lines.join("\n");
 }
@@ -4410,6 +4818,7 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
     earlyRise: ({ 是: true, 否: false })[exerciseValueOf("今天早起")] ?? null,
     exercised: ({ 已完成: true, 未完成: false })[exerciseValueOf("运动打卡")] ?? null,
     footBath: exerciseValueOf("泡脚") === "已完成",
+    menstruating: exerciseValueOf("经期") === "是",
     checkins,
     energy: { 低: "low", 中: "medium", 高: "high" }[valueOf("精力")] || "",
     energyState: LIFE_ENERGY_STATES.find(([, label]) => label === exerciseValueOf("精力状态"))?.[0] || "",
@@ -5135,7 +5544,7 @@ function cardsFor(markdown, hidden, mask) {
   const lines=String(markdown).split("\n"), eligible=mask(lines);
   const offsets=[]; let pos=0;
   for(const line of lines){offsets.push(pos);pos+=line.length+1;}
-  const cards=[], header=/^> \[!time-list-(life|exercise|expenses)\] ((?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?)\s*$/;
+  const cards=[], header=/^> \[!time-list-(life|exercise|expenses)\] ((?:日记|幸福时刻|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?)\s*$/;
   for(let i=0;i<lines.length;i++){
     const match=header.exec(eligible[i]);
     if(!match)continue;
@@ -5604,7 +6013,7 @@ function render(parent, plugin, day, date) {
     input.disabled = Boolean(day.activitySaving);
     input.addEventListener("input", () => { (day.activityDraft ||= {})[key] = input.value; day.activityDirty = true; });
   }
-  const submit = form.createEl("button", { text: day.activitySaving ? "正在保存…" : "保存全天数据", attr: { type: "submit" } });
+  const submit = form.createEl("button", { text: "保存全天数据", attr: { type: "submit" } });
   submit.disabled = Boolean(day.activitySaving || day.activityError);
   const reset = form.createEl("button", { text: "还原为日记数据", attr: { type: "button" } });
   reset.disabled = Boolean(day.activitySaving);
@@ -5623,7 +6032,8 @@ function render(parent, plugin, day, date) {
       plugin.render();
       await plugin.mutateDailyNote(date, (markdown) => write(markdown, next, base), true);
       day.activity = next; day.activityBase = { ...next }; day.activityDraft = { ...next }; day.activityDirty = false;
-      day.activityMessage = "全天活动数据已保存";
+      day.activityMessage = "";
+      plugin.notifyRecord?.("已记录");
     } catch (error) { day.activityMessage = error.message; }
     finally { day.activitySaving = false; plugin.render(); }
   });
@@ -6221,7 +6631,8 @@ async function save(plugin, ui, day, date, remove = false, record = null) {
     if (!remove || day.base?.id === next.id) { day.draft = {}; day.base = null; }
     day.projectDrafts = Object.create(null);
     day.confirmDelete = null;
-    day.message = remove ? "已删除训练记录" : `训练已保存到当天日记${templateWarning}`;
+    day.message = templateWarning ? "训练已保存，但快捷模板未保存，可稍后重试" : "";
+    plugin.notifyRecord?.(remove ? "已删除" : "已记录");
   } catch (error) { day.error = error.message; }
   finally { day.saving = false; plugin.render(); }
 }
@@ -6347,7 +6758,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
   }
   if (day.draft.project?.trim()) {
   const actions = form.createDiv({ cls: "time-list-exercise-actions time-list-exercise-submit" });
-  const submit = actions.createEl("button", { text: day.saving ? "正在保存…" : day.base ? "保存修改" : "保存训练", cls: "time-list-exercise-save", attr: { type: "submit" } });
+  const submit = actions.createEl("button", { text: day.base ? "保存修改" : "保存训练", cls: "time-list-exercise-save", attr: { type: "submit" } });
   submit.disabled = Boolean(day.saving || day.loading);
   if (day.base) {
     const cancel = actions.createEl("button", { text: "取消编辑", attr: { type: "button" } });
@@ -6434,7 +6845,8 @@ function normalizeRecord(record) {
   const category = typeof record.category === "string" ? record.category.trim() : "";
   const note = typeof record.note === "string" ? record.note.trim() : "";
   if (!category || /[\r\n]/.test(category) || /[\r\n]/.test(note)) throw new Error("类别不能为空，备注请填写一行");
-  return { id: record.id, cents: record.cents, category, note };
+  const review = record.review === "worth" || record.review === "regret" ? record.review : "";
+  return { id: record.id, cents: record.cents, category, note, ...(review ? { review } : {}) };
 }
 function newId(prefix = "expense") { return prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10); }
 function recurringId(ruleId, date) { return "fixed-" + ruleId + "-" + date; }
@@ -6468,7 +6880,10 @@ function read(markdown) {
       skipped.push(...data); continue;
     }
     const tag = /[ \t]*<!-- daily-life-log:expense:id ([A-Za-z0-9_-]+) -->$/.exec(line);
-    const visible = tag ? line.slice(0,tag.index) : line;
+    let visible = tag ? line.slice(0,tag.index) : line;
+    const reviewTag = / · \[(值得|不值得)\]$/.exec(visible);
+    const review = reviewTag ? (reviewTag[1] === "值得" ? "worth" : "regret") : "";
+    if (reviewTag) visible = visible.slice(0,reviewTag.index);
     const row = /^> - (?:\*\*)?¥(\d+(?:\.\d{1,2})?)(?:\*\*)? · (.*?)(?: · (.*?))?$/.exec(visible);
     if (!row) throw new Error("消费正文格式暂无法识别，请核对日记；未覆盖原记录");
     const signature = JSON.stringify([row[1], row[2], row[3] || ""]);
@@ -6479,7 +6894,7 @@ function read(markdown) {
     occurrences.set(signature, repeat);
     const id = tag?.[1] || prefix + repeat;
     reserved.add(id);
-    records.push(normalizeRecord({ id, cents: amountToCents(row[1]), category: unescapeText(row[2]), note: unescapeText(row[3] || "") }));
+    records.push(normalizeRecord({ id, cents: amountToCents(row[1]), category: unescapeText(row[2]), note: unescapeText(row[3] || ""), review }));
   }
   if (new Set(records.map((item) => item.id)).size !== records.length) throw new Error("消费记录 ID 重复");
   return { records, skipped: [...new Set(skipped)], exists: true };
@@ -6495,7 +6910,7 @@ function write(markdown, state) {
   const lines = [];
   if (records.length) {
     lines.push("> [!time-list-expenses] 消费记录");
-    for (const item of records) lines.push("> - **¥" + formatCents(item.cents) + "** · " + escapeText(item.category) + (item.note ? " · " + escapeText(item.note) : "") + " <!-- daily-life-log:expense:id " + item.id + " -->");
+    for (const item of records) lines.push("> - **¥" + formatCents(item.cents) + "** · " + escapeText(item.category) + (item.note ? " · " + escapeText(item.note) : "") + (item.review ? " · [" + (item.review === "worth" ? "值得" : "不值得") + "]" : "") + " <!-- daily-life-log:expense:id " + item.id + " -->");
   }
   if (skipped.length && records.length) lines.push("");
   if (skipped.length) lines.push("<!-- daily-life-log:expenses:skipped " + JSON.stringify(skipped).replace(/-/g, "\\u002d") + " -->");
@@ -6668,6 +7083,54 @@ function template(rules = []) {
   ];
   return lines.join("\n");
 }
+// Optional monthly budgets live in the same human-readable Markdown file.
+const BUDGET_HEADER=["月份","预算（元）"];
+function budgetSection(markdown){
+  const lines=String(markdown||"").split(/\r?\n/);let start=-1,end=lines.length,fence="",frontmatter=lines[0]?.trim()==="---";
+  for(let i=0;i<lines.length;i++){
+    const text=lines[i].trim();
+    if(frontmatter){if(i>0&&/^(---|\.\.\.)$/.test(text))frontmatter=false;continue;}
+    const mark=/^(\x60{3,}|~{3,})/.exec(text)?.[1];
+    if(mark){if(!fence)fence=mark;else if(mark[0]===fence[0]&&mark.length>=fence.length)fence="";continue;}if(fence)continue;
+    if(/^##\s+月度预算\s*$/.test(text)){if(start>=0)throw Error("月度预算标题重复");start=i;continue;}
+    if(start>=0&&end===lines.length&&/^#{1,2}\s+/.test(text))end=i;
+  }
+  return {lines,start,end};
+}
+function validMonth(month){return /^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(month));}
+function parseBudgets(markdown){
+  const {lines,start,end}=budgetSection(markdown),budgets={};
+  if(start<0)return budgets;
+  let header=false,divider=false;
+  for(let i=start+1;i<end;i++){
+    const text=lines[i].trim();
+    if(!text||/^<!--/.test(text))continue;
+    const cells=splitCells(text);
+    if(!header){if(JSON.stringify(cells)!==JSON.stringify(BUDGET_HEADER))throw Error("月度预算表头应为：月份 | 预算（元）");header=true;continue;}
+    if(!divider){if(cells.length!==2||cells.some(cell=>!/^:?-{3,}:?$/.test(cell)))throw Error("月度预算表格分隔行错误");divider=true;continue;}
+    if(cells.every(cell=>!cell))continue;
+    const [month,amount]=cells;
+    if(cells.length!==2||!validMonth(month)||Object.hasOwn(budgets,month))throw Error("月度预算月份无效或重复");
+    budgets[month]=model.amountToCents(amount);
+  }
+  if(!header||!divider)throw Error("月度预算表格不完整");
+  return budgets;
+}
+function writeBudget(markdown,month,cents){
+  if(!validMonth(month)||(cents!==null&&(!Number.isSafeInteger(cents)||cents<=0)))throw Error("月份或预算金额无效");
+  const existing=parseBudgets(markdown),{lines,start,end}=budgetSection(markdown),nl=markdown.includes("\r\n")?"\r\n":"\n";
+  if(start<0){
+    if(cents===null)return markdown;
+    return markdown+(markdown.endsWith("\n")?nl:nl+nl)+"## 月度预算"+nl+nl+"| 月份 | 预算（元） |"+nl+"| --- | --- |"+nl+"| "+month+" | "+model.formatCents(cents)+" |"+nl;
+  }
+  if(Object.hasOwn(existing,month)){
+    for(let i=start+1;i<end;i++){const text=lines[i].trim();if(!text.startsWith("|"))continue;const cells=splitCells(text);if(cells[0]===month){if(cents===null)lines.splice(i,1);else lines[i]="| "+month+" | "+model.formatCents(cents)+" |";return lines.join(nl);}}
+  }
+  if(cents===null)return markdown;
+  let pos=end;while(pos>start+1&&!lines[pos-1].trim())pos--;
+  lines.splice(pos,0,"| "+month+" | "+model.formatCents(cents)+" |");
+  return lines.join(nl);
+}
 function signature(rule) { const { through, ...rest } = model.normalizeRule(rule); return JSON.stringify(rest); }
 function reconcile(parsed, oldRules = [], retired = {}, today) {
   const old = new Map(oldRules.map((rule) => [rule.id, model.normalizeRule(rule)]));
@@ -6689,7 +7152,7 @@ function reconcile(parsed, oldRules = [], retired = {}, today) {
   return { rules, retired: Object.fromEntries(removed) };
 }
 
-return { parse, template, reconcile };
+return { parse, template, reconcile, parseBudgets, writeBudget };
 
 })();
 
@@ -6725,23 +7188,16 @@ function syncControl(element, active) {
   element.classList?.toggle("is-active", active);
   element.setAttribute?.("aria-pressed", String(active));
 }
-async function change(plugin, ui, day, record, base, remove = false, clearDraft = true) {
+async function change(plugin, ui, day, record, base, remove = false, clearDraft = true, reviewing = false) {
   if (day.saving || ui.folder !== plugin.settings.dailyFolder) return;
   const date = ui.date;
-  globalThis.clearTimeout?.(day.messageTimer); day.messageUntil = 0; day.saving = true; day.error = ""; day.message = ""; plugin.render();
+  day.saving = true; day.error = ""; plugin.render();
   try {
     await plugin.mutateDailyNote(date, (markdown) => model.changeRecord(markdown, record, base, remove), !remove);
-    if ((!remove && clearDraft) || day.base?.id === record.id) { day.draft = { category: record.category, amount: "", note: "" }; day.base = null; }
+    if (reviewing) { if (day.base?.id === record.id) day.base = { ...record }; }
+    else if ((!remove && clearDraft) || day.base?.id === record.id) { day.draft = { category: record.category, amount: "", note: "" }; day.base = null; }
     day.confirmDelete = null;
-    day.message = remove ? "已删除" : "已记录";
-    day.messageUntil = Date.now() + 2000;
-    const until = day.messageUntil;
-    day.messageTimer = globalThis.setTimeout?.(() => {
-      if (day.messageUntil !== until) return;
-      day.message = ""; day.messageUntil = 0;
-      if (plugin.expenseUI === ui && ui.date === date) plugin.expenseView?.sync();
-    }, 2000);
-    day.messageTimer?.unref?.();
+    plugin.notifyRecord?.(remove ? "已删除" : "已记录");
   } catch (error) { day.error = error.message; }
   finally { day.saving = false; plugin.render(); }
 }
@@ -6769,7 +7225,7 @@ function renderExpensePanel(parent, plugin, iconButton) {
       const entry=quickGrid.createEl("button",{cls:"time-list-expense-quick-item",attr:{type:"button","aria-label":"记一笔 "+(item.note||item.category)+" ¥"+model.formatCents(item.cents)}});
       entry.createSpan({text:item.note||item.category});
       entry.createEl("strong",{text:"¥"+model.formatCents(item.cents)});
-      entry.addEventListener("click",()=>change(plugin,ui,day,{...item,id:model.newId()},null,false,false));
+      entry.addEventListener("click",()=>change(plugin,ui,day,{id:model.newId(),cents:item.cents,category:item.category,note:item.note},null,false,false));
       quickButtons.push(entry);
     }
     if(!items.length)quickGrid.createSpan({cls:"time-list-expense-hint",text:"记录几笔后，常用消费会出现在这里"});
@@ -6789,7 +7245,7 @@ function renderExpensePanel(parent, plugin, iconButton) {
   note.addEventListener("input", () => { day.draft.note = note.value; });
   const saveButton = button(form, "保存消费", async () => {
     try {
-      const record = { id: day.base?.id || model.newId(), cents: model.amountToCents(day.draft.amount), category: day.draft.category || model.CATEGORIES[0], note: String(day.draft.note || "").trim() };
+      const record = { id: day.base?.id || model.newId(), cents: model.amountToCents(day.draft.amount), category: day.draft.category || model.CATEGORIES[0], note: String(day.draft.note || "").trim(), review: day.base?.review };
       model.normalizeRecord(record);
       await change(plugin, ui, day, record, day.base);
     } catch (error) { day.error = error.message; sync(); }
@@ -6815,7 +7271,7 @@ function renderExpensePanel(parent, plugin, iconButton) {
   let historyActions = [];
   function sync(forceFields = false) {
     const data = snapshot(plugin, date);
-    status.setText(data.error || day.error || (day.saving ? "保存中" : day.messageUntil > Date.now() ? day.message : ""));
+    status.setText(data.error || day.error || "");
     syncQuick();
     quickButtons.forEach((el) => { el.disabled = !!(day.saving || data.error); });
     saveButton.disabled = !!(day.saving || data.error);
@@ -6834,11 +7290,21 @@ function renderExpensePanel(parent, plugin, iconButton) {
       historyList.empty?.(); historyActions = [];
       for (const record of data.records) {
         const row = historyList.createDiv({ cls: "time-list-expense-row" });
-        const copy = row.createDiv({ cls: "time-list-expense-copy" });
-        copy.createEl("strong", { text: record.note || record.category });
-        copy.createSpan({ cls: "time-list-expense-hint", text: record.category + (model.isRecurring(record.id) ? " · 固定" : "") });
+        row.createEl("strong", { cls:"time-list-expense-copy", text: record.note || record.category });
         row.createSpan({ cls: "time-list-expense-value", text: "¥" + model.formatCents(record.cents) });
+        row.createSpan({ cls: "time-list-expense-hint time-list-expense-row-category", text: record.category + (model.isRecurring(record.id) ? " · 固定" : "") });
         const actions = row.createDiv({ cls: "time-list-expense-row-actions" });
+        const reviewActions = actions.createDiv({ cls: "time-list-expense-review-actions", attr: { role: "group", "aria-label": "消费价值评价" } });
+        for (const [review, icon, glyph, label] of [["worth", "heart", "♡", "值得"], ["regret", "heart-crack", "💔", "不值得"]]) {
+          const active = record.review === review;
+          const cls = "time-list-expense-review is-" + review + (active ? " is-active" : "");
+          const name = label + " " + (record.note || record.category);
+          const onClick = () => change(plugin,ui,day,{ ...record, review: active ? "" : review },record,false,false,true);
+          const rating = iconButton ? iconButton(reviewActions, icon, name, onClick, cls) : button(reviewActions,review === "worth" && active ? "♥" : glyph,onClick,{cls,label:name});
+          rating.setAttribute?.("aria-pressed",String(active));
+          rating.setAttribute?.("title",active ? "取消" + label + "评价" : "标记" + label);
+          historyActions.push(rating);
+        }
         const edit = button(actions, "编辑", () => { day.base = { ...record }; day.draft = { category: record.category, amount: model.formatCents(record.cents), note: record.note }; sync(true); }, { cls: "time-list-expense-link", label: "编辑 " + (record.note || record.category) });
         const remove = button(actions, day.confirmDelete === record.id ? (model.isRecurring(record.id) ? "仅删本次" : "确认删除") : "删除", () => {
           if (day.confirmDelete !== record.id) { day.confirmDelete = record.id; sync(); return; }
@@ -6858,6 +7324,93 @@ function renderExpensePanel(parent, plugin, iconButton) {
 }
 
 return { renderExpensePanel, quickEntries };
+
+})();
+
+const recordAnalysis = (() => {
+"use strict";
+const expense = expenseModel;
+// Work only from the same file snapshots used by the calendar. No daily data is written.
+const sum = (values)=>values.reduce((total,value)=>total+value,0);
+const ranked = (map)=>[...map.values()].sort((a,b)=>b.value-a.value||a.label.localeCompare(b.label));
+function add(map,key,value,extra=0){
+  const row=map.get(key)||{label:key,value:0,count:0};row.value+=value;row.count+=extra;map.set(key,row);
+}
+function exerciseDiet(dates,exerciseSnapshots,getLife){
+  const projects=new Map(),sources=new Map(),qualities=new Map(),daily=[];
+  let trainingDays=0,sessions=0,minutes=0,exerciseErrors=0,activityErrors=0,steps=0,stepDays=0;
+  let meals=0,eaten=0,rated=0,balanced=0,calorieMeals=0,calories=0,fullDays=0,fullCalories=0;
+  const waterDaily=[];
+  for(const date of dates){
+    const life=getLife(date)||{},snapshot=exerciseSnapshots?.get(date);
+    if(snapshot?.error){exerciseErrors++;daily.push({date,minutes:null,error:true});}
+    else{
+      const legacy=life.exercise||{};
+      const records=snapshot?.records?.length?snapshot.records:legacy.minutes>0?[{project:legacy.type||"运动",minutes:legacy.minutes}]:[];
+      let elapsed=0;for(const record of records){elapsed+=record.minutes;add(projects,record.project,record.minutes,1);}
+      if(records.length){trainingDays++;sessions+=records.length;minutes+=elapsed;}
+      daily.push({date,minutes:records.length?elapsed:null});
+    }
+    if(snapshot?.activityError)activityErrors++;
+    else if(Number.isFinite(snapshot?.activity?.steps)){steps+=snapshot.activity.steps;stepDays++;}
+    let complete=true,dayCalories=0;
+    for(const key of ["breakfast","lunch","dinner"]){
+      const meal=life.meals?.[key];
+      if(!meal?.source){complete=false;continue;}
+      meals++;add(sources,meal.source,1);
+      if(meal.source==="skip")continue;
+      eaten++;
+      if(meal.quality){rated++;add(qualities,meal.quality,1);if(meal.quality==="balanced")balanced++;}
+      if(Number.isFinite(meal.calories)&&meal.calories>=0){calorieMeals++;calories+=meal.calories;dayCalories+=meal.calories;}
+      else complete=false;
+    }
+    if(complete){fullDays++;fullCalories+=dayCalories;}
+    const waterAmount=life.waterEntries?.length?sum(life.waterEntries.map(item=>item.ml)):null;
+    waterDaily.push({date,amount:waterAmount});
+  }
+  return {trainingDays,sessions,minutes,projects:ranked(projects),exerciseErrors,activityErrors,steps,stepDays,daily,
+    meals,eaten,rated,balanced,sources:ranked(sources),qualities:ranked(qualities),calorieMeals,calories,fullDays,fullCalories,waterDaily,possibleMeals:dates.length*3};
+}
+function expenses(dates,snapshots){
+  const categories=new Map(),daily=[];let total=0,fixed=0,variable=0,days=0,transactions=0,errors=0,overflow=false;
+  for(const date of dates){
+    const snapshot=snapshots?.get(date);
+    if(snapshot?.error){errors++;daily.push({date,error:true,amount:null});continue;}
+    if(!snapshot?.exists){daily.push({date,amount:null});continue;}
+    try{
+      const amount=expense.total(snapshot.records);
+      const fixedAmount=expense.total(snapshot.records.filter(r=>expense.isRecurring(r.id)));
+      if(!Number.isSafeInteger(total+amount)||!Number.isSafeInteger(fixed+fixedAmount)){overflow=true;throw Error("金额过大");}
+      total+=amount;fixed+=fixedAmount;variable+=amount-fixedAmount;days++;transactions+=snapshot.records.length;
+      daily.push({date,amount,fixed:fixedAmount,variable:amount-fixedAmount});
+      for(const record of snapshot.records)add(categories,record.category,record.cents,1);
+    }catch(error){errors++;daily.push({date,amount:null,error:true});}
+  }
+  return {total,fixed,variable,days,transactions,errors,overflow,categories:ranked(categories),daily,peak:Math.max(0,...daily.map(d=>d.amount??0))};
+}
+// Compare identical day-of-month ranges; never equate missing records with
+// confirmed zero spending. Totals and comparisons describe *recorded* spend.
+function expenseComparison(currentDates,previousDates,snapshots){
+  const days=Math.min(currentDates.length,previousDates.length);
+  const current=expenses(currentDates.slice(0,days),snapshots),previous=expenses(previousDates.slice(0,days),snapshots);
+  const comparable=days>0&&current.days>0&&previous.days>0&&!current.errors&&!previous.errors;
+  const toSeries=data=>{
+    let running=0;return data.daily.map((day,index)=>{
+      if(day.amount===null)return {index,date:day.date,amount:null,error:!!day.error};
+      running+=day.amount;return {index,date:day.date,amount:running};
+    });
+  };
+  const now=new Map(current.categories.map(row=>[row.label,row.value])),before=new Map(previous.categories.map(row=>[row.label,row.value]));
+  const changes=comparable?[...new Set([...now.keys(),...before.keys()])].map(label=>({label,delta:(now.get(label)||0)-(before.get(label)||0)})):[];
+  return {days,current,previous,comparable,changes,currentSeries:toSeries(current),previousSeries:toSeries(previous),delta:comparable?current.total-previous.total:null};
+}
+function dailyBudget(cents,days){return Number.isSafeInteger(cents)&&cents>0&&Number.isInteger(days)&&days>0?Math.floor(cents/days):null;}
+function budgetStatus(amount,cents,days){
+  const limit=dailyBudget(cents,days);
+  if(limit===null||!Number.isSafeInteger(amount)||amount<0)return null;
+  return {limit,over:amount>limit,difference:amount-limit};
+}
+return { exerciseDiet, expenses, expenseComparison, dailyBudget, budgetStatus };
 
 })();
 

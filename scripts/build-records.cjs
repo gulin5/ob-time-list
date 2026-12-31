@@ -21,6 +21,7 @@ const modules = [
   ["expense-model", "expenseModel"],
   ["expense-config", "expenseConfig"],
   ["expense-panel", "expensePanel"],
+  ["record-analysis", "recordAnalysis"],
   ["panel", "recordsPanel"],
 ];
 const bodies = modules.map(([file, name]) => {

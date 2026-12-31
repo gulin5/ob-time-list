@@ -62,10 +62,11 @@ test("消费表单真实保存、快速沿用、编辑和删除，不依赖重�
   const date = model.localDate(), previous = model.shiftDate(date, -1);
   const old = record("previous", { cents: 1990, note: "午餐" });
   let markdown = "# 日记\n";
+  const notices=[];
   const plugin = {
     settings: { dailyFolder: "Daily", expenseRules: [] },
     expenseSnapshots: new Map([[previous, { records: [old], exists: true }]]),
-    render() { this.expenseView?.sync(); },
+    render() { this.expenseView?.sync(); }, notifyRecord(message){notices.push(message);},
     async mutateDailyNote(day, change) { assert.equal(day, date); markdown = change(markdown); this.expenseSnapshots.set(day, model.read(markdown)); this.render(); },
     async savePluginData() {}, async generateRecurringExpenses() {}
   };
@@ -89,10 +90,26 @@ test("消费表单真实保存、快速沿用、编辑和删除，不依赖重�
   await label("删除 午餐").events.click();
   assert.equal(model.total(model.read(markdown).records), 600);
   const status = root.find((el) => el.options.cls === "time-list-expense-status");
-  assert.equal(status.text, "已删除");
-  plugin.expenseUI.days.get(date).messageUntil = Date.now() - 1;
+  assert.equal(status.text, "");
+  assert.deepEqual(notices,["已记录","已记录","已记录","已删除"]);
+  await label("不值得 测试早餐").events.click();
+  assert.equal(model.read(markdown).records[0].review,"regret");
+  assert.equal(label("不值得 测试早餐").options.attr["aria-pressed"],"true");
+  await label("编辑 测试早餐").events.click();
+  amount.value="7.00";amount.events.input();
+  await label("值得 测试早餐").events.click();
+  assert.equal(amount.value,"7.00");
+  await root.find(el=>el.text==="保存修改").events.click();
+  assert.equal(model.read(markdown).records[0].review,"worth");
+  await label("记一笔 测试早餐 ¥7.00").events.click();
+  assert.equal(model.read(markdown).records[1].review,undefined);
+  await label("值得 测试早餐").events.click();
+  assert.equal(model.read(markdown).records[0].review,undefined);
+  plugin.expenseUI.days.get(date).saving = true;
   plugin.expenseView.sync();
   assert.equal(status.text, "");
+  assert.equal(root.find(el=>el.text==="保存消费").disabled,true);
+  plugin.expenseUI.days.get(date).saving = false;
   plugin.expenseUI.days.get(date).error = "保存失败";
   plugin.expenseView.sync();
   assert.equal(status.text, "保存失败");
@@ -166,4 +183,29 @@ test("新旧三种记录统一采用 Markdown 框边界，不吞掉后面的普�
  assert.deepEqual(model.read(removed).skipped,[fixed.id]);assert.equal(model.ensureRecurring(removed,[fixed]),removed);
  const oldTombstone="<!-- daily-life-log:expenses:start -->\n"+removed.trimEnd()+"\n<!-- daily-life-log:expenses:end -->";
  assert.deepEqual(model.read(oldTombstone).skipped,[fixed.id]);
+});
+
+test("月度预算存入原消费文档，不修改固定规则或其它月份；支持清空和拒绝损坏数据",()=>{
+ const config=require("../features/records/expense-config");
+ const rule={id:"r",note:"交通",cents:600,category:"交通",period:"daily",start:"2026-12-01",enabled:true};
+ const original=config.template([rule])+"\n## 其他说明\n保留原文\n";
+ assert.deepEqual(config.parseBudgets(original),{});
+ const first=config.writeBudget(original,"2026-12",310000);
+ assert.ok(first.startsWith(original));assert.deepEqual(config.parse(first),config.parse(original));assert.equal(config.parseBudgets(first)["2026-12"],310000);
+ const second=config.writeBudget(first,"2027-02",280000);
+ const changed=config.writeBudget(second,"2026-12",155000);
+ assert.deepEqual(config.parseBudgets(changed),{"2026-12":155000,"2027-02":280000});
+ assert.deepEqual(config.parseBudgets(config.writeBudget(changed,"2026-12",null)),{"2027-02":280000});
+ assert.throws(()=>config.writeBudget(changed,"2026-13",100),/无效/);
+ assert.throws(()=>config.writeBudget(changed.replace("1550.00","oops"),"2026-12",100),/金额/);
+});
+
+test("消费评价使用可读正文，未评价不加字段，备注中的同名文本不产生评价",()=>{
+ const records=[record("a",{review:"worth",note:"[不值得]"}),record("b",{review:"regret",note:""}),record("c",{note:"[不值得]"}),record("d",{review:"regret",note:"购物"})];
+ const md=model.write("# 日记", {records});
+ assert.match(md,/ · \[不值得\] <!--/);
+ assert.deepEqual(model.read(md).records,records);
+ const edited=md.replace(" · [不值得] <!-- daily-life-log:expense:id b"," · [值得] <!-- daily-life-log:expense:id b");
+ assert.equal(model.read(edited).records[1].review,"worth");
+ assert.throws(()=>model.changeRecord(edited,{...records[1],review:"worth"},records[1]),/外部修改/);
 });

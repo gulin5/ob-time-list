@@ -199,9 +199,10 @@ test("任务操作使用最新文件并保留同任务的外部修改以及其�
   assert.equal(await env.plugin.appendManualTime("t1", { minutes: 12 }), true);
   const records = h.parseDailyNoteTasks(env.files.get(dailyPath), date);
   assert.equal(records.length, 2);
-  assert.equal(records[0].title, "文件中改名");
-  assert.equal(records[0].summary, "外部总结");
-  assert.equal(records[0].manualEntries[0].minutes, 12);
+  const changed=records.find(record=>record.uid==="t1");
+  assert.equal(changed.title, "文件中改名");
+  assert.equal(changed.summary, "外部总结");
+  assert.equal(changed.manualEntries[0].minutes, 12);
   assert.equal(h.parseDiaryRecordBlock(env.files.get(dailyPath), date), "我的日记");
   assert.equal(h.parseLifeRecordBlock(env.files.get(dailyPath), date).exercise.minutes, 30);
   assert.equal(env.stored().state, undefined);
@@ -525,4 +526,65 @@ test("直接编辑日记触发 vault 刷新，学习运动饮食消费及月历�
  assert.equal(p.getTodayTasks().length,0);assert.equal(p.summaryExercise.records.length,0);
  assert.equal(p.exerciseUI.days.get(date).records.length,0);assert.equal(p.getDailyExpenseTotal(date),null);
  assert.equal(p.getLifeRecord(date).meals.breakfast.calories,undefined);
+});
+
+test("运动饮食分析与消费分析独立切换，保留学习时间线和月份",async()=>{
+ const ex=require("../features/records/exercise-model"),exp=require("../features/records/expense-model");
+ const day="2026-11-03",path="Daily/"+day+".md";
+ const daily=exp.write(ex.writeRecords(h.buildLifeRecordBlock({meals:{breakfast:{source:"home",quality:"balanced",calories:100},lunch:{source:"canteen",calories:0}},waterEntries:[{ml:200,time:""}],bowelTimes:["10:30",""],menstruating:true},day),[{id:"x",project:"步行",minutes:40,content:"不公开",details:""}]),{records:[{id:"fixed-r-2026-11-03",cents:800,category:"交通",note:"隐私备注"},{id:"manual",cents:1230,category:"餐饮",note:"另一备注"}]});
+ const previous=exp.write("",{records:[{id:"prior",cents:1000,category:"交通",note:""},{id:"prior2",cents:1500,category:"购物",note:""}]});
+ const env=await ready(setup({[path]:daily,["Daily/2026-10-03.md"]:previous})),p=env.plugin;
+ p.summaryMonth="2026-11";p.summaryFocusDate=day;p.calendarPanelMode="timeline";
+ class Element{
+  constructor(props={}){this.props=props;this.children=[];this.events={};}
+  createEl(tag,props){const el=new Element(props);this.children.push(el);return el;}
+  createDiv(props){return this.createEl("div",props);}createSpan(props){return this.createEl("span",props);}
+  addClass(){}setText(text){this.props.text=text;}addEventListener(name,fn){this.events[name]=fn;}setAttribute(name,value){(this.props.attr||={})[name]=value;}
+  all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+ }
+ const view=()=>{const root=new Element();p.renderCalendar(root);return root;};
+ const label=(root,name)=>root.all(el=>el.props.attr?.["aria-label"]===name)[0];
+ const has=(root,txt)=>root.all(el=>el.props.text===txt).length>0;
+ p.calendarMetric="exercise";let root=view();
+ const marked=root.all(el=>el.props.cls==="time-list-calendar-bowel-icon");assert.equal(marked.length,1);assert.equal(marked[0].props.text,"💩");assert.equal(marked[0].props.attr.title,"排便 2 次");
+ const menstrual=root.all(el=>el.props.cls?.split(" ").includes("is-menstruating"));assert.equal(menstrual.length,1);assert.equal(menstrual[0].props.attr["data-date"],day);assert.ok(menstrual[0].all(el=>el.props.cls==="time-list-calendar-bowel-icon").length);
+ assert.ok(label(root,"切换到分析"));label(root,"切换到分析").events.click();
+ root=view();assert.ok(label(root,"切换到月历"));assert.ok(has(root,"运动概览"));assert.ok(has(root,"饮食概览"));assert.ok(!has(root,"每日运动时长"));assert.ok(!has(root,"饮食来源"));assert.ok(label(root,"均衡 100%"));assert.ok(has(root,"每日饮水量"));assert.ok(!has(root,"排便统计"));
+ assert.ok(has(root,"40m"));assert.equal(root.all(el=>el.props.cls==="time-list-record-analysis-ring-disc").length,1);const sportChart=root.all(el=>el.props.cls==="time-list-record-analysis-sport-chart")[0];assert.match(sportChart.innerHTML,/2026-11-03 · 40m/);assert.match(sportChart.innerHTML,/data-sport-index="2"/);assert.match(sportChart.innerHTML,/time-list-sport-selected-label" visibility="hidden"/);assert.ok(!has(root,"点击柱子查看当天时长"));assert.equal((sportChart.innerHTML.match(/data-sport-index=/g)||[]).length,1);assert.ok(has(root,"自己做饭"));assert.ok(has(root,"100 kcal"));const waterChart=root.all(el=>el.props.cls==="time-list-record-analysis-water-line")[0];assert.match(waterChart.innerHTML,/2026-11-03 · 200 mL/);assert.match(waterChart.innerHTML,/data-water-index="2"/);assert.equal((waterChart.innerHTML.match(/data-water-index=/g)||[]).length,1);assert.ok(root.all(el=>el.props.attr?.role==="progressbar"&&el.props.attr["aria-label"]==="均衡").length===1);assert.ok(!has(root,"不公开"));
+ p.calendarMetric="expenses";root=view();assert.equal(root.all(el=>el.props.cls==="time-list-calendar-bowel-icon").length,0);assert.equal(root.all(el=>el.props.cls?.split(" ").includes("is-menstruating")).length,0);assert.ok(!has(root,"消费分类"));label(root,"切换到分析").events.click();
+ root=view();assert.ok(has(root,"消费分类"));assert.ok(has(root,"每日消费趋势"));
+ assert.ok(has(root,"¥20.30"));assert.ok(has(root,"同期累计消费"));assert.ok(has(root,"−¥2.00"));assert.ok(has(root,"−¥15.00"));assert.ok(has(root,"+¥12.30"));const comparison=root.all(el=>el.props.cls==="time-list-expense-cumulative-chart")[0];assert.match(comparison.innerHTML,/2026-11-03 · ¥20.30/);assert.match(comparison.innerHTML,/2026-10-03 · ¥25.00/);assert.ok(has(root,"固定 ¥8.00"));assert.ok(has(root,"其他 ¥12.30"));assert.ok(!has(root,"隐私备注"));
+ const d=label(root,day+" · ¥20.30");assert.ok(d);d.events.click();assert.ok(has(root,day+" · ¥20.30 · 固定 ¥8.00"));
+ p.calendarMetric="exercise";assert.ok(has(view(),"饮食概览"));assert.equal(p.calendarPanelMode,"timeline");
+ label(view(),"切换到月历").events.click();assert.ok(!has(view(),"饮食概览"));
+ assert.equal(p.summaryMonth,"2026-11");assert.equal(p.recordCalendarModes.expenses,"analysis");
+});
+
+test("月预算通过分析面板写入消费文档，切换月份独立，消费月历仅为已记录日期标注超额",async()=>{
+ const config=require("../features/records/expense-config"),exp=require("../features/records/expense-model");
+ const month="2026-11",paths=["Daily/2026-11-01.md","Daily/2026-11-02.md","Daily/daily expense.md"];
+ const bill=(id,cents)=>exp.write("",{records:[{id,cents,category:"交通",note:""}]});
+ const env=await ready(setup({[paths[0]]:exp.write("",{records:[{id:"a1",cents:400,category:"交通",note:"",review:"regret"},{id:"a2",cents:700,category:"购物",note:"",review:"regret"}]}),[paths[1]]:exp.write("",{records:[{id:"b1",cents:600,category:"交通",note:"",review:"worth"},{id:"b2",cents:200,category:"餐饮",note:"",review:"regret"},{id:"b3",cents:100,category:"生活",note:""}]}),[paths[2]]:config.template()})),p=env.plugin;
+ assert.equal(p.getMonthlyExpenseBudget(month),null);
+ await p.setMonthlyExpenseBudget(month,"300",null);
+ assert.equal(p.getMonthlyExpenseBudget(month),30000);
+ assert.equal(config.parseBudgets(env.files.get(paths[2]))[month],30000);
+ assert.equal(p.getMonthlyExpenseBudget("2026-12"),null);
+ assert.deepEqual(config.parse(env.files.get(paths[2])),[]);
+ class Element{
+  constructor(props={}){this.props=props;this.children=[];this.events={};}
+  createEl(tag,props){const el=new Element(props);this.children.push(el);return el;}createDiv(props){return this.createEl("div",props);}createSpan(props){return this.createEl("span",props);}
+  addClass(){}setText(text){this.props.text=text;}addEventListener(name,fn){this.events[name]=fn;}setAttribute(name,value){(this.props.attr||={})[name]=value;}
+  all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+ }
+ p.summaryMonth=month;const root=new Element();p.renderRecordMonth(root,"expenses");
+ const icons=root.all(el=>el.props.cls?.startsWith("time-list-calendar-budget-icon"));assert.equal(icons.length,2);
+ assert.equal(root.all(el=>el.props.cls==="time-list-calendar-date time-list-calendar-date-with-icon"&&el.children.some(c=>icons.includes(c))).length,2);
+ assert.equal(icons[0].props.attr.title,"超预算 ¥1.00");assert.equal(icons[1].props.attr.title,"预算内");
+ const regrets=root.all(el=>el.props.cls==="time-list-calendar-review is-regret"),worth=root.all(el=>el.props.cls==="time-list-calendar-review is-worth");assert.equal(regrets.length,2);assert.equal(worth.length,1);assert.ok(regrets[0].all(el=>el.props.text==="¥11").length);assert.ok(regrets[1].all(el=>el.props.text==="¥2").length);assert.ok(worth[0].all(el=>el.props.text==="¥6").length);regrets[0].events.click();assert.equal(p.expenseUI.date,"2026-11-01");worth[0].events.click();assert.equal(p.expenseUI.date,"2026-11-02");assert.equal(p.recordsTab,"expenses");
+ assert.ok(root.all(el=>el.props.text==="每日预算 ¥10.00").length);assert.equal(root.all(el=>el.props.text==="本月预算").length,0);
+ const panel=new Element();p.renderRecordAnalysis(panel,"expenses");
+ const field=panel.all(el=>el.props.attr?.["aria-label"]==="本月消费预算")[0];assert.equal(field.value,"300.00");
+ field.value="600";await field.events.change();assert.equal(p.getMonthlyExpenseBudget(month),60000);
+ await p.setMonthlyExpenseBudget(month,"",60000);assert.equal(p.getMonthlyExpenseBudget(month),null);
 });

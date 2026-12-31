@@ -6,7 +6,7 @@ function cardsFor(markdown, hidden, mask) {
   const lines=String(markdown).split("\n"), eligible=mask(lines);
   const offsets=[]; let pos=0;
   for(const line of lines){offsets.push(pos);pos+=line.length+1;}
-  const cards=[], header=/^> \[!time-list-(life|exercise|expenses)\] ((?:日记|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?)\s*$/;
+  const cards=[], header=/^> \[!time-list-(life|exercise|expenses)\] ((?:日记|幸福时刻|生活打卡|任务清单|运动记录|当天活动数据|消费记录)(?: · \d{4}-\d{2}-\d{2})?)\s*$/;
   for(let i=0;i<lines.length;i++){
     const match=header.exec(eligible[i]);
     if(!match)continue;

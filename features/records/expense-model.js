@@ -24,7 +24,8 @@ function normalizeRecord(record) {
   const category = typeof record.category === "string" ? record.category.trim() : "";
   const note = typeof record.note === "string" ? record.note.trim() : "";
   if (!category || /[\r\n]/.test(category) || /[\r\n]/.test(note)) throw new Error("类别不能为空，备注请填写一行");
-  return { id: record.id, cents: record.cents, category, note };
+  const review = record.review === "worth" || record.review === "regret" ? record.review : "";
+  return { id: record.id, cents: record.cents, category, note, ...(review ? { review } : {}) };
 }
 function newId(prefix = "expense") { return prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10); }
 function recurringId(ruleId, date) { return "fixed-" + ruleId + "-" + date; }
@@ -58,7 +59,10 @@ function read(markdown) {
       skipped.push(...data); continue;
     }
     const tag = /[ \t]*<!-- daily-life-log:expense:id ([A-Za-z0-9_-]+) -->$/.exec(line);
-    const visible = tag ? line.slice(0,tag.index) : line;
+    let visible = tag ? line.slice(0,tag.index) : line;
+    const reviewTag = / · \[(值得|不值得)\]$/.exec(visible);
+    const review = reviewTag ? (reviewTag[1] === "值得" ? "worth" : "regret") : "";
+    if (reviewTag) visible = visible.slice(0,reviewTag.index);
     const row = /^> - (?:\*\*)?¥(\d+(?:\.\d{1,2})?)(?:\*\*)? · (.*?)(?: · (.*?))?$/.exec(visible);
     if (!row) throw new Error("消费正文格式暂无法识别，请核对日记；未覆盖原记录");
     const signature = JSON.stringify([row[1], row[2], row[3] || ""]);
@@ -69,7 +73,7 @@ function read(markdown) {
     occurrences.set(signature, repeat);
     const id = tag?.[1] || prefix + repeat;
     reserved.add(id);
-    records.push(normalizeRecord({ id, cents: amountToCents(row[1]), category: unescapeText(row[2]), note: unescapeText(row[3] || "") }));
+    records.push(normalizeRecord({ id, cents: amountToCents(row[1]), category: unescapeText(row[2]), note: unescapeText(row[3] || ""), review }));
   }
   if (new Set(records.map((item) => item.id)).size !== records.length) throw new Error("消费记录 ID 重复");
   return { records, skipped: [...new Set(skipped)], exists: true };
@@ -85,7 +89,7 @@ function write(markdown, state) {
   const lines = [];
   if (records.length) {
     lines.push("> [!time-list-expenses] 消费记录");
-    for (const item of records) lines.push("> - **¥" + formatCents(item.cents) + "** · " + escapeText(item.category) + (item.note ? " · " + escapeText(item.note) : "") + " <!-- daily-life-log:expense:id " + item.id + " -->");
+    for (const item of records) lines.push("> - **¥" + formatCents(item.cents) + "** · " + escapeText(item.category) + (item.note ? " · " + escapeText(item.note) : "") + (item.review ? " · [" + (item.review === "worth" ? "值得" : "不值得") + "]" : "") + " <!-- daily-life-log:expense:id " + item.id + " -->");
   }
   if (skipped.length && records.length) lines.push("");
   if (skipped.length) lines.push("<!-- daily-life-log:expenses:skipped " + JSON.stringify(skipped).replace(/-/g, "\\u002d") + " -->");

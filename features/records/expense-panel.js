@@ -29,23 +29,16 @@ function syncControl(element, active) {
   element.classList?.toggle("is-active", active);
   element.setAttribute?.("aria-pressed", String(active));
 }
-async function change(plugin, ui, day, record, base, remove = false, clearDraft = true) {
+async function change(plugin, ui, day, record, base, remove = false, clearDraft = true, reviewing = false) {
   if (day.saving || ui.folder !== plugin.settings.dailyFolder) return;
   const date = ui.date;
-  globalThis.clearTimeout?.(day.messageTimer); day.messageUntil = 0; day.saving = true; day.error = ""; day.message = ""; plugin.render();
+  day.saving = true; day.error = ""; plugin.render();
   try {
     await plugin.mutateDailyNote(date, (markdown) => model.changeRecord(markdown, record, base, remove), !remove);
-    if ((!remove && clearDraft) || day.base?.id === record.id) { day.draft = { category: record.category, amount: "", note: "" }; day.base = null; }
+    if (reviewing) { if (day.base?.id === record.id) day.base = { ...record }; }
+    else if ((!remove && clearDraft) || day.base?.id === record.id) { day.draft = { category: record.category, amount: "", note: "" }; day.base = null; }
     day.confirmDelete = null;
-    day.message = remove ? "已删除" : "已记录";
-    day.messageUntil = Date.now() + 2000;
-    const until = day.messageUntil;
-    day.messageTimer = globalThis.setTimeout?.(() => {
-      if (day.messageUntil !== until) return;
-      day.message = ""; day.messageUntil = 0;
-      if (plugin.expenseUI === ui && ui.date === date) plugin.expenseView?.sync();
-    }, 2000);
-    day.messageTimer?.unref?.();
+    plugin.notifyRecord?.(remove ? "已删除" : "已记录");
   } catch (error) { day.error = error.message; }
   finally { day.saving = false; plugin.render(); }
 }
@@ -73,7 +66,7 @@ function renderExpensePanel(parent, plugin, iconButton) {
       const entry=quickGrid.createEl("button",{cls:"time-list-expense-quick-item",attr:{type:"button","aria-label":"记一笔 "+(item.note||item.category)+" ¥"+model.formatCents(item.cents)}});
       entry.createSpan({text:item.note||item.category});
       entry.createEl("strong",{text:"¥"+model.formatCents(item.cents)});
-      entry.addEventListener("click",()=>change(plugin,ui,day,{...item,id:model.newId()},null,false,false));
+      entry.addEventListener("click",()=>change(plugin,ui,day,{id:model.newId(),cents:item.cents,category:item.category,note:item.note},null,false,false));
       quickButtons.push(entry);
     }
     if(!items.length)quickGrid.createSpan({cls:"time-list-expense-hint",text:"记录几笔后，常用消费会出现在这里"});
@@ -93,7 +86,7 @@ function renderExpensePanel(parent, plugin, iconButton) {
   note.addEventListener("input", () => { day.draft.note = note.value; });
   const saveButton = button(form, "保存消费", async () => {
     try {
-      const record = { id: day.base?.id || model.newId(), cents: model.amountToCents(day.draft.amount), category: day.draft.category || model.CATEGORIES[0], note: String(day.draft.note || "").trim() };
+      const record = { id: day.base?.id || model.newId(), cents: model.amountToCents(day.draft.amount), category: day.draft.category || model.CATEGORIES[0], note: String(day.draft.note || "").trim(), review: day.base?.review };
       model.normalizeRecord(record);
       await change(plugin, ui, day, record, day.base);
     } catch (error) { day.error = error.message; sync(); }
@@ -119,7 +112,7 @@ function renderExpensePanel(parent, plugin, iconButton) {
   let historyActions = [];
   function sync(forceFields = false) {
     const data = snapshot(plugin, date);
-    status.setText(data.error || day.error || (day.saving ? "保存中" : day.messageUntil > Date.now() ? day.message : ""));
+    status.setText(data.error || day.error || "");
     syncQuick();
     quickButtons.forEach((el) => { el.disabled = !!(day.saving || data.error); });
     saveButton.disabled = !!(day.saving || data.error);
@@ -138,11 +131,21 @@ function renderExpensePanel(parent, plugin, iconButton) {
       historyList.empty?.(); historyActions = [];
       for (const record of data.records) {
         const row = historyList.createDiv({ cls: "time-list-expense-row" });
-        const copy = row.createDiv({ cls: "time-list-expense-copy" });
-        copy.createEl("strong", { text: record.note || record.category });
-        copy.createSpan({ cls: "time-list-expense-hint", text: record.category + (model.isRecurring(record.id) ? " · 固定" : "") });
+        row.createEl("strong", { cls:"time-list-expense-copy", text: record.note || record.category });
         row.createSpan({ cls: "time-list-expense-value", text: "¥" + model.formatCents(record.cents) });
+        row.createSpan({ cls: "time-list-expense-hint time-list-expense-row-category", text: record.category + (model.isRecurring(record.id) ? " · 固定" : "") });
         const actions = row.createDiv({ cls: "time-list-expense-row-actions" });
+        const reviewActions = actions.createDiv({ cls: "time-list-expense-review-actions", attr: { role: "group", "aria-label": "消费价值评价" } });
+        for (const [review, icon, glyph, label] of [["worth", "heart", "♡", "值得"], ["regret", "heart-crack", "💔", "不值得"]]) {
+          const active = record.review === review;
+          const cls = "time-list-expense-review is-" + review + (active ? " is-active" : "");
+          const name = label + " " + (record.note || record.category);
+          const onClick = () => change(plugin,ui,day,{ ...record, review: active ? "" : review },record,false,false,true);
+          const rating = iconButton ? iconButton(reviewActions, icon, name, onClick, cls) : button(reviewActions,review === "worth" && active ? "♥" : glyph,onClick,{cls,label:name});
+          rating.setAttribute?.("aria-pressed",String(active));
+          rating.setAttribute?.("title",active ? "取消" + label + "评价" : "标记" + label);
+          historyActions.push(rating);
+        }
         const edit = button(actions, "编辑", () => { day.base = { ...record }; day.draft = { category: record.category, amount: model.formatCents(record.cents), note: record.note }; sync(true); }, { cls: "time-list-expense-link", label: "编辑 " + (record.note || record.category) });
         const remove = button(actions, day.confirmDelete === record.id ? (model.isRecurring(record.id) ? "仅删本次" : "确认删除") : "删除", () => {
           if (day.confirmDelete !== record.id) { day.confirmDelete = record.id; sync(); return; }

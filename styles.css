@@ -519,6 +519,20 @@
   gap: 12px;
 }
 
+.time-list-diary-heading { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; align-items:center; }
+.time-list-root .time-list-diary-heading > button.time-list-diary-action { display:flex; flex-direction:row-reverse; justify-content:center; align-items:center; justify-self:center; gap:5px; min-width:0; width:100%; max-width:132px; min-height:48px; height:auto; padding:12px 10px 5px; border:0; border-radius:0; font-size:12px; font-weight:600; color:var(--text-normal); background-color:transparent; background-image:var(--diary-cat); background-repeat:no-repeat; background-size:100% 100%; box-shadow:none; transition:filter 120ms; }
+.time-list-diary-action svg { width:14px; height:14px; stroke-width:1.6; }
+.time-list-root .time-list-diary-heading > button.time-list-diary-action.is-happiness { color:color-mix(in srgb,#ab8051 80%,var(--text-normal)); --diary-cat:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20132%2048%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M12%2017%209%205Q8%202%2011%202L32%2012Q66%205%20100%2012L121%202Q124%202%20123%205L120%2017Q131%2024%20130%2034Q128%2046%20112%2046H20Q4%2046%202%2034Q1%2024%2012%2017Z%22%20fill%3D%22%23c19d69%22%20fill-opacity%3D%22.22%22%20stroke%3D%22%23ab8051%22%20stroke-opacity%3D%22.55%22%20stroke-width%3D%221.2%22%20vector-effect%3D%22non-scaling-stroke%22%2F%3E%3Cpath%20d%3D%22M14%208%2024%2014%2016%2016ZM118%208%20108%2014%20116%2016Z%22%20fill%3D%22%23ab8051%22%20fill-opacity%3D%22.20%22%2F%3E%3Cpath%20d%3D%22m11%2031-6-2m6%206-6%202m116-6%206-2m-6%206%206%202%22%20fill%3D%22none%22%20stroke%3D%22%23ab8051%22%20stroke-opacity%3D%22.56%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20vector-effect%3D%22non-scaling-stroke%22%2F%3E%3C%2Fsvg%3E"); }
+.time-list-root .time-list-diary-heading > button.time-list-diary-action.is-save { color:color-mix(in srgb,#588773 80%,var(--text-normal)); --diary-cat:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20132%2048%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M12%2017%209%205Q8%202%2011%202L32%2012Q66%205%20100%2012L121%202Q124%202%20123%205L120%2017Q131%2024%20130%2034Q128%2046%20112%2046H20Q4%2046%202%2034Q1%2024%2012%2017Z%22%20fill%3D%22%23719785%22%20fill-opacity%3D%22.22%22%20stroke%3D%22%23588773%22%20stroke-opacity%3D%22.55%22%20stroke-width%3D%221.2%22%20vector-effect%3D%22non-scaling-stroke%22%2F%3E%3Cpath%20d%3D%22M14%208%2024%2014%2016%2016ZM118%208%20108%2014%20116%2016Z%22%20fill%3D%22%23588773%22%20fill-opacity%3D%22.20%22%2F%3E%3Cpath%20d%3D%22m11%2031-6-2m6%206-6%202m116-6%206-2m-6%206%206%202%22%20fill%3D%22none%22%20stroke%3D%22%23588773%22%20stroke-opacity%3D%22.56%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20vector-effect%3D%22non-scaling-stroke%22%2F%3E%3C%2Fsvg%3E"); }
+.time-list-root .time-list-diary-heading > button.time-list-diary-action:hover { background-color:transparent; background-image:var(--diary-cat); filter:saturate(1.25); }
+.time-list-root .time-list-diary-heading > button.time-list-diary-action:active { transform:scale(.98); }
+.time-list-diary-error:empty { display:none; }
+.time-list-happiness-card { display:flex; flex-direction:column; gap:8px; padding-bottom:10px; border-bottom:1px solid var(--background-modifier-border); }
+
+.time-list-happiness-row { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.time-list-happiness-time { flex:none; font-size:11px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.time-list-root button.time-list-happiness-text { flex:1; display:block; min-width:0; height:auto; min-height:28px; padding:4px 0; border:0; background:transparent; box-shadow:none; text-align:left; white-space:normal; overflow-wrap:anywhere; font-size:12px; color:var(--text-normal); }
+.is-mobile .time-list-root .time-list-diary-heading > button.time-list-diary-action,.is-mobile .time-list-root button.time-list-happiness-text { min-height:44px; }
 .time-list-diary-editor {
   width: 100%;
   min-height: 360px;
@@ -694,6 +708,14 @@
 .time-list-life-states .time-list-life-chip-icon svg { width: 20px; height: 20px; }
 .time-list-life-routine { padding-top: 18px; border-top: 1px solid var(--background-modifier-border); }
 .time-list-life-sleep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.time-list-life-states > .time-list-life-sleep-checkin { grid-column:1 / -1; }
+.time-list-life-sleep-heading { display:flex; align-items:center; justify-content:space-between; }
+.time-list-life-sleep-duration { font-size:12px; font-weight:600; color:var(--life-accent); }
+.time-list-life-sleep-buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.time-list-life-sleep-buttons button.time-list-life-chip { flex-direction:row; min-height:38px; font-variant-numeric:tabular-nums; }
+.time-list-life-sleep-note { font-size:11px; color:var(--text-muted); text-align:center; }
+.time-list-life-sleep-retry { font-size:11px; color:var(--text-error); }
+.is-mobile .time-list-life-sleep-buttons button.time-list-life-chip { min-height:44px; }
 .time-list-life-sleep-cell { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .time-list-life-sleep-cell .time-list-life-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .time-list-life-sleep-cell button.time-list-life-chip { padding: 7px 4px; flex-direction: column; font-size: 11px; background: transparent; }
@@ -1621,21 +1643,31 @@
 }
 
 .is-mobile .modal.time-list-input-modal {
+  /* Center inside the visual viewport, not the keyboard-covered layout viewport. */
+  --time-list-modal-top-pad: max(48px, calc(env(safe-area-inset-top, 0px) + 12px));
+  --time-list-modal-bottom-pad: max(14px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+  --time-list-modal-side-pad: max(12px, calc(env(safe-area-inset-left, 0px) + 8px), calc(env(safe-area-inset-right, 0px) + 8px));
+  --time-list-modal-room: max(0px, calc(var(--time-list-visible-height, 100dvh) - var(--time-list-modal-top-pad) - var(--time-list-modal-bottom-pad)));
   position: fixed;
-  top: calc(var(--time-list-visible-top, 0px) + 8px);
+  top: calc(var(--time-list-visible-top, 0px) + var(--time-list-modal-top-pad) + var(--time-list-modal-room) / 2);
   bottom: auto;
-  left: 50%;
-  transform: translateX(-50%);
-  width: calc(100% - 16px);
+  left: calc(var(--time-list-visible-left, 0px) + var(--time-list-visible-width, 100vw) / 2);
+  right: auto;
+  transform: translate(-50%, -50%);
+  width: calc(var(--time-list-visible-width, 100vw) - 2 * var(--time-list-modal-side-pad));
   max-width: 560px;
   height: auto;
   min-height: 0;
-  max-height: calc(var(--time-list-visible-height, 100dvh) - 16px);
+  max-height: var(--time-list-modal-room);
   margin: 0;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+@media (orientation: landscape) {
+  .is-mobile .modal.time-list-input-modal { --time-list-modal-top-pad: max(16px, calc(env(safe-area-inset-top, 0px) + 10px)); }
 }
 
 .is-mobile .time-list-input-modal .modal-content {
@@ -2049,11 +2081,21 @@
 .time-list-expenses button.time-list-expense-save:disabled { opacity:.45; cursor:default; }
 .time-list-expense-total { font-size:18px!important; color:var(--life-accent); font-variant-numeric:tabular-nums; }
 .time-list-expense-list { display:grid; gap:0; margin-top:7px; }
-.time-list-expense-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:7px; padding:9px 0; border-bottom:1px solid var(--background-modifier-border); }
+.time-list-expense-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:3px 10px; padding:9px 0; border-bottom:1px solid var(--background-modifier-border); }
 .time-list-expense-row:last-child { border-bottom:0; }
-.time-list-expense-copy { display:flex; flex-direction:column; gap:3px; min-width:0; overflow-wrap:anywhere; }
-.time-list-expense-copy strong { font-size:12px; font-weight:600; }
-.time-list-expense-value { font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.time-list-expense-copy { min-width:0; overflow-wrap:anywhere; font-size:12px; font-weight:600; }
+.time-list-expense-row-category { min-width:0; overflow-wrap:anywhere; }
+.time-list-expense-review-actions { display:inline-flex; align-items:center; gap:3px; margin-right:5px; }
+.time-list-expenses button.time-list-expense-review { display:inline-flex; align-items:center; justify-content:center; font-size:12px; min-width:19px; min-height:20px; height:20px; padding:0 2px; border:0; background:transparent; box-shadow:none; color:var(--text-muted); opacity:.65; }
+.time-list-expenses button.time-list-expense-review svg { width:13px; height:13px; stroke-width:1.6; }
+.time-list-expenses button.time-list-expense-review.is-active { opacity:1; }
+.time-list-expenses button.time-list-expense-review.is-worth.is-active { color:#588773; }
+.time-list-expenses button.time-list-expense-review.is-worth.is-active svg { fill:currentColor; }
+.time-list-expenses button.time-list-expense-review.is-regret.is-active { color:#bf766e; }
+.time-list-expenses button.time-list-expense-review.is-regret.is-active svg { stroke-width:2; fill:rgba(191,118,110,.12); }
+.is-mobile .time-list-expenses button.time-list-expense-review { min-width:36px; min-height:36px; }
+.time-list-expense-value { justify-self:end; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.time-list-expense-row > .time-list-expense-row-actions { justify-self:end; }
 .time-list-expense-hint { color:var(--text-muted); font-size:10px; line-height:1.45; }
 .time-list-expense-row-actions,.time-list-expense-actions { display:flex; align-items:center; gap:4px; }
 .time-list-expenses button.time-list-expense-link { min-width:0; height:25px; padding:0 4px; font-size:10px; white-space:nowrap; background:transparent; border:0; color:var(--text-muted); box-shadow:none; }
@@ -2065,18 +2107,18 @@
   .time-list-expenses button.time-list-expense-link { padding:0 2px; }
   .time-list-expense-quick-grid { gap:4px; }
 }
-.time-list-expense-rules .time-list-expense-status:empty { display:none; }
+.time-list-expense-status:empty, .time-list-life-heading:empty { display:none; }
 .time-list-expense-rules .time-list-icon-button { width:26px; min-width:26px; height:24px; min-height:24px; padding:0; color:var(--text-muted); }
 
 
 /* Identical date navigator in exercise, meals and expenses. */
 .time-list-record-date { display:grid; gap:3px; width:100%; margin:0; }
 .time-list-meals-section { display:flex; flex-direction:column; gap:15px; }
-.time-list-records .time-list-record-date-nav { display:grid; grid-template-columns:24px minmax(0,1fr) 24px auto auto; align-items:center; gap:4px; width:100%; }
-.time-list-records .time-list-record-date-nav > input { box-sizing:border-box; width:100%; min-width:0; height:32px; margin:0; padding:4px; color:var(--text-normal); background:transparent; border:1px solid var(--background-modifier-border); border-radius:7px; font:inherit; font-size:12px; }
-.time-list-records .time-list-record-date-nav > button { box-sizing:border-box; height:32px; min-height:32px; margin:0; padding:4px 6px; background:transparent; box-shadow:none; border:0; color:var(--text-muted); font-size:11px; }
-.time-list-records .time-list-record-date-nav > .time-list-icon-button { width:24px; min-width:24px; padding:0; }
-.time-list-records .time-list-record-date-nav > button:disabled { opacity:.3; cursor:default; }
+.time-list-root .time-list-record-date-nav { display:grid; grid-template-columns:24px minmax(0,1fr) 24px auto auto; align-items:center; gap:4px; width:100%; }
+.time-list-root .time-list-record-date-nav > input { box-sizing:border-box; width:100%; min-width:0; height:32px; margin:0; padding:4px; color:var(--text-normal); background:transparent; border:1px solid var(--background-modifier-border); border-radius:7px; font:inherit; font-size:12px; }
+.time-list-root .time-list-record-date-nav > button { box-sizing:border-box; height:32px; min-height:32px; margin:0; padding:4px 6px; background:transparent; box-shadow:none; border:0; color:var(--text-muted); font-size:11px; }
+.time-list-root .time-list-record-date-nav > .time-list-icon-button { width:24px; min-width:24px; padding:0; }
+.time-list-root .time-list-record-date-nav > button:disabled { opacity:.3; cursor:default; }
 .time-list-meals-section .time-list-record-date { position:relative; }
 .time-list-meal-date-status { position:absolute; top:100%; right:0; display:flex; justify-content:flex-end; align-items:center; height:15px; gap:4px; }
 .time-list-meal-date-status .time-list-meal-status { min-height:0; line-height:15px; font-size:10px; }
@@ -2099,10 +2141,21 @@
 .time-list-record-month-grid .time-list-record-month-cell { min-width:0; padding:5px 3px; align-items:center; gap:3px; text-align:center; }
 .time-list-record-month-grid.is-expense .time-list-record-month-cell { min-height:55px; }
 .time-list-record-month-grid.is-exercise .time-list-record-month-cell { min-height:72px; }
+.time-list-record-month-grid.is-exercise .time-list-record-month-cell.is-menstruating { background-color:rgba(222,145,166,.23); }
+.time-list-life-section button.time-list-life-period-toggle { display:inline-flex; align-items:center; justify-content:center; width:26px; height:24px; min-width:26px; min-height:24px; padding:0; border:0; background:transparent; box-shadow:none; color:var(--text-muted); }
+.time-list-life-period-toggle svg { width:16px; height:16px; }
+.time-list-life-section button.time-list-life-period-toggle.is-active { color:#b87287; }
+.time-list-life-period-toggle.is-active svg { fill:rgba(222,145,166,.24); }
+.is-mobile .time-list-life-section button.time-list-life-period-toggle { min-width:44px; min-height:44px; }
 .time-list-record-month-cell .time-list-calendar-date { line-height:1.25; }
 .time-list-record-month-value { max-width:100%; color:var(--text-normal); line-height:1.25; font-size:10px; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .time-list-record-month-grid.is-expense .time-list-record-month-value { color:color-mix(in srgb,#ad865a 75%,var(--text-normal)); }
 .time-list-record-month-value.is-error { color:var(--text-error); font-size:9px; }
+.time-list-root button.time-list-calendar-review { display:flex; align-items:center; justify-content:center; gap:2px; min-width:0; width:100%; height:auto; min-height:0; padding:1px 0; border:0; border-radius:0; box-shadow:none; background:transparent; font-size:9px; font-weight:500; font-variant-numeric:tabular-nums; line-height:1.15; white-space:normal; overflow-wrap:anywhere; }
+.time-list-root button.time-list-calendar-review svg { width:10px; height:10px; stroke-width:1.8; }
+.time-list-root button.time-list-calendar-review.is-worth { color:#588773; }
+.time-list-root button.time-list-calendar-review.is-worth svg { fill:currentColor; }
+.time-list-root button.time-list-calendar-review.is-regret { color:#bf766e; }
 .time-list-calendar-project-tag { box-sizing:border-box; max-width:100%; width:100%; border-radius:3px; background:color-mix(in srgb,var(--project-color) 22%,transparent); color:var(--text-normal); border-left:2px solid var(--project-color); padding:2px 1px; font-size:10px; line-height:1.15; overflow-wrap:anywhere; }
 
 /* Consistent visual spacing for plugin-owned record callouts only. */
@@ -2158,3 +2211,116 @@
   .is-mobile .time-list-review-meal-row { grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) auto; }
   .is-mobile .time-list-review-meal-quality { overflow-wrap:anywhere; }
 }
+
+/* Monthly analysis shares the existing calendar toolbar and theme. */
+.time-list-record-analysis { display:flex; flex-direction:column; min-width:0; }
+.time-list-record-analysis-section { padding:11px 2px; border-bottom:1px solid var(--background-modifier-border); min-width:0; }
+.time-list-record-analysis-section:last-child { border-bottom:0; padding-bottom:4px; }
+.time-list-record-analysis-section .time-list-review-head { margin-bottom:8px; }
+.time-list-record-analysis-note { margin-top:6px; font-size:11px; line-height:1.5; color:var(--text-muted); overflow-wrap:anywhere; }
+.time-list-record-analysis-trend { display:grid; grid-template-columns:repeat(var(--day-count),minmax(0,1fr)); align-items:end; gap:2px; margin-top:12px; }
+.time-list-root .time-list-record-analysis-day { display:flex; flex-direction:column; align-items:center; justify-content:flex-end; min-width:0; width:100%; height:90px; padding:0; background:transparent; box-shadow:none; border:0; gap:4px; color:var(--text-muted); font-size:8px; }
+.time-list-record-analysis-day-track { width:100%; flex:1; min-height:0; display:flex; align-items:flex-end; justify-content:center; border-bottom:1px solid var(--background-modifier-border); }
+.time-list-record-analysis-day-fill { display:flex; flex-direction:column; width:100%; overflow:hidden; border-radius:3px 3px 0 0; min-height:0; }
+.time-list-record-analysis-day-fill.is-zero { min-height:2px; background:var(--text-muted); }
+.time-list-record-analysis-day-fill .is-fixed { background:#ac9162; }
+.time-list-record-analysis-day-fill .is-variable { background:var(--life-accent,#557c69); }
+.time-list-record-analysis-day.is-error .time-list-record-analysis-day-track { color:var(--text-error); }
+.time-list-record-analysis-day > span { height:12px; line-height:12px; }
+.time-list-record-analysis-trend-key { display:flex; justify-content:flex-end; gap:12px; margin-top:8px; color:var(--text-muted); font-size:11px; }
+.time-list-record-analysis-trend-key span:before { content:""; display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; }
+.time-list-record-analysis-trend-key .is-fixed:before { background:#ac9162; }
+.time-list-record-analysis-trend-key .is-variable:before { background:var(--life-accent,#557c69); }
+.is-mobile .time-list-record-analysis-trend { gap:1px; }
+
+/* Dense visual summaries: rings and a single compact strip for supporting metrics. */
+.time-list-record-analysis-ring-layout { display:grid; grid-template-columns:minmax(86px,105px) minmax(0,1fr); gap:12px; align-items:center; }
+.time-list-record-analysis-ring { position:relative; width:100%; aspect-ratio:1; min-width:0; }
+.time-list-record-analysis-ring-disc { position:absolute; inset:0; border-radius:50%; mask:radial-gradient(circle closest-side,transparent 0 68%,black 69% 100%); -webkit-mask:radial-gradient(circle closest-side,transparent 0 68%,black 69% 100%); }
+.time-list-record-analysis-ring-center { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:3px; text-align:center; }
+.time-list-record-analysis-ring-center strong { font-size:14px; font-weight:650; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.time-list-record-analysis-ring-center span { font-size:9px; color:var(--text-muted); }
+.time-list-record-analysis-ring-legend { min-width:0; display:grid; gap:6px; }
+.time-list-record-analysis-legend-row { display:grid; grid-template-columns:7px minmax(0,1fr) auto; align-items:center; gap:5px; font-size:11px; }
+.time-list-record-analysis-dot { display:inline-block; width:7px; height:7px; border-radius:50%; flex:none; }
+.time-list-record-analysis-legend-label { min-width:0; overflow-wrap:anywhere; }
+.time-list-record-analysis-legend-row strong { font-size:10px; font-weight:500; color:var(--text-muted); font-variant-numeric:tabular-nums; text-align:right; }
+.time-list-record-analysis-subtitle { margin:10px 0 6px; color:var(--text-muted); font-size:11px; font-weight:600; }
+.time-list-record-analysis-balance { display:flex; justify-content:space-between; align-items:baseline; }
+.time-list-record-analysis-balance strong { color:var(--text-normal); font-size:15px; }
+.time-list-record-analysis-mini { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px 12px; padding-top:9px; margin-top:4px; }
+.time-list-record-analysis-mini > div { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 auto; }
+.time-list-record-analysis-mini strong { font-size:14px; font-weight:650; font-variant-numeric:tabular-nums; }
+.time-list-record-analysis-mini span { color:var(--text-muted); font-size:10px; line-height:1.4; }
+@container(max-width:315px) { .time-list-record-analysis-ring-layout { grid-template-columns:minmax(70px,85px) minmax(0,1fr); gap:8px; } .time-list-record-analysis-ring-center strong { font-size:12px; } .time-list-record-analysis-legend-row { gap:3px; } .time-list-record-analysis-legend-row strong { font-size:9px; } }
+
+.time-list-record-analysis-progress { display:grid; gap:10px; margin:4px 0 5px; }
+.time-list-record-analysis-progress-label { display:flex; align-items:baseline; justify-content:space-between; gap:7px; font-size:11px; }
+.time-list-record-analysis-progress-label strong { color:var(--text-muted); font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.time-list-record-analysis-progress-row .time-list-review-track { height:6px; margin-top:4px; }
+
+.time-list-record-month-cell .time-list-calendar-date-with-icon { display:flex; align-items:center; justify-content:center; gap:3px; min-width:0; }
+.time-list-calendar-bowel-icon { display:inline-block; font-size:11px; line-height:1; flex:none; }
+
+
+
+.time-list-record-analysis-water-line { width:100%; min-width:0; margin-top:5px; }
+.time-list-record-analysis-water-line svg { display:block; width:100%; height:auto; overflow:visible; }
+.time-list-water-grid { stroke:var(--background-modifier-border); stroke-width:1; }
+.time-list-water-axis-text { font-size:9px; fill:var(--text-muted); font-variant-numeric:tabular-nums; }
+.time-list-water-line { stroke:var(--life-accent,#557c69); stroke-width:1.8; fill:none; stroke-linecap:round; }
+.time-list-water-line.is-gap { stroke-dasharray:3 4; opacity:.55; }
+.time-list-water-point { fill:var(--life-accent,#557c69); stroke:var(--background-primary); stroke-width:1; cursor:pointer; }
+.time-list-water-point:focus,.time-list-water-point:hover { stroke:var(--text-normal); stroke-width:1.5; }
+
+.time-list-record-analysis-sport-chart { width:100%; margin-top:5px; min-width:0; }
+.time-list-record-analysis-sport-chart svg { display:block; width:100%; height:auto; overflow:visible; }
+.time-list-sport-grid { stroke:var(--background-modifier-border); stroke-width:1; stroke-dasharray:3 3; }
+.time-list-sport-axis-text { font-size:9px; fill:var(--text-muted); font-variant-numeric:tabular-nums; }
+.time-list-sport-column { fill:#719785; cursor:pointer; }
+.time-list-sport-column:focus,.time-list-sport-column:hover { fill:#47755e; stroke:#47755e; stroke-width:.5; outline:none; }
+
+.time-list-food-quality-face { display:inline-flex; align-items:center; justify-content:center; color:#a58b65; }
+.time-list-food-quality-face .time-list-inline-icon svg { width:22px; height:22px; stroke-width:1.6; }
+.time-list-food-quality-face.is-balanced { color:#557c69; }
+.time-list-food-quality-face.is-lowVeg { color:#87976e; }
+.time-list-food-quality-face.is-lowProtein { color:#8196a6; }
+.time-list-food-quality-face.is-heavy { color:#c0935f; }
+.time-list-food-quality-face.is-quick { color:#b88b7f; }
+.time-list-food-quality-face.is-mixed { color:var(--text-muted); }
+
+.time-list-sport-column.is-selected { fill:#47755e; stroke:#47755e; stroke-width:.5; }
+.time-list-sport-selected-label { fill:var(--text-normal); font-size:10px; font-weight:600; font-variant-numeric:tabular-nums; pointer-events:none; }
+
+.time-list-record-analysis-legend-value { display:flex; flex-direction:column; align-items:flex-end; gap:1px; min-width:0; }
+.time-list-expense-category-change { font-size:10px; font-variant-numeric:tabular-nums; color:var(--text-muted); white-space:nowrap; }
+.time-list-expense-category-change.is-up { color:#b18463; }
+.time-list-expense-category-change.is-down { color:#557c69; }
+.time-list-expense-compare-absent { display:grid; gap:4px; margin-top:7px; font-size:11px; color:var(--text-muted); }
+.time-list-expense-compare-absent > div { display:flex; justify-content:space-between; }
+.time-list-expense-compare-legend { display:flex; justify-content:space-between; gap:8px; }
+.time-list-expense-compare-legend > div { display:flex; align-items:baseline; gap:5px; font-size:11px; color:var(--text-muted); }
+.time-list-expense-compare-legend strong { color:var(--text-normal); font-weight:600; font-variant-numeric:tabular-nums; }
+.time-list-expense-compare-legend > div:before { content:""; width:7px; height:7px; border-radius:50%; flex:none; }
+.time-list-expense-compare-legend .is-current:before { background:#557c69; }
+.time-list-expense-compare-legend .is-previous:before { background:#ac9162; }
+.time-list-expense-cumulative-chart svg { display:block; width:100%; height:auto; overflow:visible; }
+.time-list-expense-compare-line { stroke-width:1.8; stroke-linecap:round; }
+.time-list-expense-compare-line.is-current { stroke:#557c69; }
+.time-list-expense-compare-line.is-previous { stroke:#ac9162; }
+.time-list-expense-compare-line.is-gap { stroke-dasharray:3 4; opacity:.65; }
+.time-list-expense-compare-dot.is-current { fill:#557c69; }
+.time-list-expense-compare-dot.is-previous { fill:#ac9162; }
+
+.time-list-expense-budget { display:grid; gap:7px; padding:3px 2px 10px; }
+.time-list-expense-budget-top,.time-list-expense-budget-daily { display:flex; justify-content:space-between; align-items:center; gap:6px; color:var(--text-muted); font-size:11px; }
+.time-list-expense-budget-top strong { font-size:14px; color:var(--text-normal); }
+.time-list-expense-budget-input { width:108px; min-width:0; height:28px; border:1px solid var(--background-modifier-border); border-radius:6px; padding:3px 7px; background:transparent; font-variant-numeric:tabular-nums; text-align:right; }
+.time-list-expense-budget-daily .is-over-budget,.time-list-expense-budget .time-list-review-fill.is-over-budget { background:#ba816d; }
+.time-list-expense-budget .time-list-review-fill:not(.is-over-budget) { background:#557c69; }
+.time-list-calendar-budget-icon { display:inline-flex; align-items:center; flex:none; color:#557c69; line-height:1; }
+.time-list-calendar-budget-icon.is-over { color:#bc806e; }
+.time-list-calendar-budget-icon svg { width:12px; height:12px; stroke-width:1.65; }
+.is-mobile .time-list-expense-budget-input { font-size:16px; min-height:44px; }
+
+.time-list-input-modal .time-list-modal-actions.time-list-modal-actions-top { margin-top:0; margin-bottom:8px; }

@@ -66,6 +66,54 @@ function template(rules = []) {
   ];
   return lines.join("\n");
 }
+// Optional monthly budgets live in the same human-readable Markdown file.
+const BUDGET_HEADER=["月份","预算（元）"];
+function budgetSection(markdown){
+  const lines=String(markdown||"").split(/\r?\n/);let start=-1,end=lines.length,fence="",frontmatter=lines[0]?.trim()==="---";
+  for(let i=0;i<lines.length;i++){
+    const text=lines[i].trim();
+    if(frontmatter){if(i>0&&/^(---|\.\.\.)$/.test(text))frontmatter=false;continue;}
+    const mark=/^(\x60{3,}|~{3,})/.exec(text)?.[1];
+    if(mark){if(!fence)fence=mark;else if(mark[0]===fence[0]&&mark.length>=fence.length)fence="";continue;}if(fence)continue;
+    if(/^##\s+月度预算\s*$/.test(text)){if(start>=0)throw Error("月度预算标题重复");start=i;continue;}
+    if(start>=0&&end===lines.length&&/^#{1,2}\s+/.test(text))end=i;
+  }
+  return {lines,start,end};
+}
+function validMonth(month){return /^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(month));}
+function parseBudgets(markdown){
+  const {lines,start,end}=budgetSection(markdown),budgets={};
+  if(start<0)return budgets;
+  let header=false,divider=false;
+  for(let i=start+1;i<end;i++){
+    const text=lines[i].trim();
+    if(!text||/^<!--/.test(text))continue;
+    const cells=splitCells(text);
+    if(!header){if(JSON.stringify(cells)!==JSON.stringify(BUDGET_HEADER))throw Error("月度预算表头应为：月份 | 预算（元）");header=true;continue;}
+    if(!divider){if(cells.length!==2||cells.some(cell=>!/^:?-{3,}:?$/.test(cell)))throw Error("月度预算表格分隔行错误");divider=true;continue;}
+    if(cells.every(cell=>!cell))continue;
+    const [month,amount]=cells;
+    if(cells.length!==2||!validMonth(month)||Object.hasOwn(budgets,month))throw Error("月度预算月份无效或重复");
+    budgets[month]=model.amountToCents(amount);
+  }
+  if(!header||!divider)throw Error("月度预算表格不完整");
+  return budgets;
+}
+function writeBudget(markdown,month,cents){
+  if(!validMonth(month)||(cents!==null&&(!Number.isSafeInteger(cents)||cents<=0)))throw Error("月份或预算金额无效");
+  const existing=parseBudgets(markdown),{lines,start,end}=budgetSection(markdown),nl=markdown.includes("\r\n")?"\r\n":"\n";
+  if(start<0){
+    if(cents===null)return markdown;
+    return markdown+(markdown.endsWith("\n")?nl:nl+nl)+"## 月度预算"+nl+nl+"| 月份 | 预算（元） |"+nl+"| --- | --- |"+nl+"| "+month+" | "+model.formatCents(cents)+" |"+nl;
+  }
+  if(Object.hasOwn(existing,month)){
+    for(let i=start+1;i<end;i++){const text=lines[i].trim();if(!text.startsWith("|"))continue;const cells=splitCells(text);if(cells[0]===month){if(cents===null)lines.splice(i,1);else lines[i]="| "+month+" | "+model.formatCents(cents)+" |";return lines.join(nl);}}
+  }
+  if(cents===null)return markdown;
+  let pos=end;while(pos>start+1&&!lines[pos-1].trim())pos--;
+  lines.splice(pos,0,"| "+month+" | "+model.formatCents(cents)+" |");
+  return lines.join(nl);
+}
 function signature(rule) { const { through, ...rest } = model.normalizeRule(rule); return JSON.stringify(rest); }
 function reconcile(parsed, oldRules = [], retired = {}, today) {
   const old = new Map(oldRules.map((rule) => [rule.id, model.normalizeRule(rule)]));
@@ -87,4 +135,4 @@ function reconcile(parsed, oldRules = [], retired = {}, today) {
   return { rules, retired: Object.fromEntries(removed) };
 }
 
-module.exports = { parse, template, reconcile };
+module.exports = { parse, template, reconcile, parseBudgets, writeBudget };
