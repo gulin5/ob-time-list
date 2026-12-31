@@ -9,6 +9,7 @@ const start = "// BEGIN GENERATED RECORDS PANEL";
 const end = "// END GENERATED RECORDS PANEL";
 const modules = [
   ["record-date", "recordDate"],
+  ["record-hour-picker", "recordHourPicker"],
   ["inline-editor", "inlineRecordEditor"],
   ["visible-callout", "visibleCallout"],
   ["exercise-config", "exerciseConfig"],

@@ -15,6 +15,7 @@ function validateRecord(record) {
   if (!record || typeof record.id !== "string" || !record.id || typeof record.project !== "string" || !record.project.trim()) throw new Error("运动项目不能为空");
   if (!Number.isFinite(record.minutes) || record.minutes <= 0) throw new Error("训练时长必须大于 0 分钟");
   for (const key of ["content", "details"]) if (typeof record[key] !== "string") throw new Error("训练内容格式不正确");
+  if(record.hour!==undefined&&!/^(?:[01]\d|2[0-3])$/.test(String(record.hour)))throw new Error("运动时间格式不正确");
   options.validate(record);
   return record;
 }
@@ -59,7 +60,7 @@ function unescapeText(text) {
 function recordSignature(value) {
   // A compact stable fingerprint distinguishes equal-duration sessions.
   // Full notes, options and measurements remain solely in visible Markdown.
-  const text=JSON.stringify([value.project,value.minutes,value.content,value.details,options.extras(value)]);
+  const text=JSON.stringify([value.project,value.minutes,value.content,value.details,options.extras(value),...(value.hour?[value.hour]:[])]);
   let hash=14695981039346656037n;
   for(const char of text){hash=BigInt.asUintN(64,(hash^BigInt(char.codePointAt(0)))*1099511628211n);}
   return hash.toString(36);
@@ -81,6 +82,8 @@ function parseVisible(visible, previous) {
       records.push(current); field = null; tagGroup = ""; continue;
     }
     if (current) {
+      const timeLine = /^  - 运动时间：((?:[01]\d|2[0-3]))时$/.exec(line);
+      if(timeLine){current.hour=timeLine[1];field=null;tagGroup="";continue;}
       const nested = tagGroup && /^    - (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line);
       if (nested) {
         const name = tagGroup + " · " + unescapeText(nested[1]);
@@ -132,7 +135,7 @@ function parseVisible(visible, previous) {
   // Visible deletion wins over stale metadata. Match unchanged rows first so
   // deleting one of several sessions does not transfer its ID to another row.
   const used = new Set();
-  const same = (a, b) => typeof b.sig === "string" ? recordSignature(a) === b.sig : ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
+  const same = (a, b) => typeof b.sig === "string" ? recordSignature(a) === b.sig : ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b)) && (a.hour||"")===(b.hour||"");
   const assign = (record, index) => { if (index >= 0) { record.id = previous[index].id; used.add(index); } };
   for (const record of records) assign(record, previous.findIndex((old, i) => !used.has(i) && same(record, old)));
   for (const record of records.filter((row) => !row.id)) assign(record, previous.findIndex((old, i) => !used.has(i) && old.project === record.project && old.minutes === record.minutes));
@@ -182,6 +185,7 @@ function renderVisible(records) {
   const lines = ["### 运动记录", ""];
   for (const record of records) {
     lines.push(`- **${escapeText(record.project).replace(/\r?\n/g, " ")}** · ${record.minutes} 分钟`);
+    if(record.hour)lines.push("  - 运动时间："+record.hour+"时");
     for (const [key, label] of [["content", "文字备注"], ["details", "训练细节"]]) {
       if (!record[key]) continue;
       const content = record[key].split(/\r?\n/).map(escapeText);
@@ -229,7 +233,7 @@ function writeRecords(markdown, records) {
 function changeRecord(markdown, record, base, remove = false) {
   const records = readRecords(markdown);
   const index = records.findIndex((r) => r.id === record.id);
-  const fingerprint = (value) => JSON.stringify([value.id, value.project, value.minutes, value.content, value.details, options.extras(value)]);
+  const fingerprint = (value) => JSON.stringify([value.id, value.project, value.minutes, value.content, value.details, options.extras(value),value.hour||""]);
   if (base && (index < 0 || fingerprint(records[index]) !== fingerprint(base))) throw new Error("这条训练已被外部修改或删除，请刷新记录后核对；草稿已保留");
   if (!base && index >= 0) throw new Error("这条训练已存在，请刷新后核对");
   if (remove) records.splice(index, 1);

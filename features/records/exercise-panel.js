@@ -6,6 +6,7 @@ const fieldsUI = require("./exercise-fields");
 const activity = require("./exercise-activity");
 const configFile = require("./exercise-config");
 const generated = require("./exercise-generated-fields");
+const hourPicker = require("./record-hour-picker");
 
 function combinedRemark(record) {
   return [record.content, record.details].map((text) => String(text || "")).filter((text) => text.trim()).join("\n");
@@ -58,6 +59,7 @@ async function save(plugin, ui, day, date, remove = false, record = null) {
       id: day.base?.id || `exercise-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       project: String(draft.project || "").trim(), minutes: Number(draft.minutes),
       content: combinedRemark(draft).trim(), details: "",
+      ...(hourPicker.normalizeHour(draft.hour)?{hour:hourPicker.normalizeHour(draft.hour)}:{}),
       ...options.extras(draft),
     };
     model.validateRecord(next);
@@ -102,6 +104,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
   }
   if (day.loaded && (!fileMode || configured)) {
   const form = parent.createEl("form", { cls: `time-list-exercise-form${configured ? " time-list-exercise-form--configured" : ""}` });
+  const selectHour=hourPicker.create(form);
   const fields = [
     ["project", "运动项目", "text", "也可以输入自己的运动项目"],
     ["minutes", "训练时长", "number", "输入分钟数"],
@@ -141,6 +144,8 @@ function renderExercisePanel(parent, plugin, iconButton) {
     if (key !== "minutes" && key !== "content") label?.createSpan({ text: title });
     const input = label?.createEl(key === "minutes" ? "select" : type === "textarea" ? "textarea" : "input", { attr: { type, placeholder, "aria-label": title } });
     if (key === "minutes") {
+      const hour=selectHour(group,"运动时间","时间（选填）",value=>{if(value)day.draft.hour=value;else delete day.draft.hour;});
+      hour.setValue(day.draft.hour);hour.button.disabled=Boolean(day.saving);
       const current = String(day.draft.minutes || "");
       const values = ["", "15", "30", "45", "60", "90", "120"];
       if (current && !values.includes(current)) values.push(current);
@@ -232,10 +237,10 @@ function renderExercisePanel(parent, plugin, iconButton) {
   history.createSpan({ text: `${day.records.length} 次 · ${total} 分钟` });
   if (!day.records.length) parent.createDiv({ cls: "time-list-exercise-empty", text: "还没有训练记录，完成后记下今天的第一练。" });
   for (const record of day.records) {
-    const row = parent.createDiv({ cls: "time-list-exercise-record" });
+    const row = parent.createDiv({ cls: "time-list-exercise-record",attr:{"data-trajectory-target":"exercise:"+record.id} });
     const rowHead = row.createDiv({ cls: "time-list-exercise-record-heading" });
     rowHead.createEl("strong", { text: record.project, attr: { style: `color:${model.projectColor(record.project)}` } });
-    rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.minutes} 分钟` });
+    rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.hour?record.hour+"时 · ":""}${record.minutes} 分钟` });
     const remark = combinedRemark(record);
     if (remark) row.createEl("p", { text: remark });
     for (const text of model.detailLines(record)) row.createEl("p", { text });

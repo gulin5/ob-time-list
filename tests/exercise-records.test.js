@@ -96,6 +96,7 @@ class Element {
   createDiv(options) { return this.createEl("div", options); }
   createSpan(options) { return this.createEl("span", options); }
   setAttribute() {}
+  setText(text) {this.text=text;}
   addEventListener(name, handler) { this.events[name] = handler; }
   find(predicate) { return predicate(this) ? this : this.children.map((child) => child.find(predicate)).find(Boolean); }
   findVisible(predicate) {
@@ -241,7 +242,8 @@ test("运动表单保存、重新读取恢复、编辑、确认删除", async ()
   render(plugin); await settle();
   const day = plugin.exerciseUI.days.get(plugin.exerciseUI.date);
   day.draft = { project: "普拉提", minutes: "45", content: "核心", details: "" };
-  render(plugin).find((el) => el.tag === "form").events.submit({ preventDefault() {} });
+  const root=render(plugin);root.find(el=>el.options.attr?.["aria-label"]==="运动时间").events.click();root.find(el=>el.options.attr?.["aria-label"]==="运动时间 18时").events.click();
+  root.find((el) => el.tag === "form").events.submit({ preventDefault() {} });
   await settle();
   assert.equal(day.records.length, 1);
   assert.equal(fixture.content().startsWith("# 既有学习和生活内容\n"), true);
@@ -249,11 +251,13 @@ test("运动表单保存、重新读取恢复、编辑、确认删除", async ()
   render(plugin); await settle();
   const restored = plugin.exerciseUI.days.get(plugin.exerciseUI.date);
   assert.equal(restored.records[0].minutes, 45);
+  assert.equal(restored.records[0].hour,"18");
   render(plugin).find((el) => el.options.text === "编辑").events.click();
   restored.draft.minutes = "50";
   render(plugin).find((el) => el.tag === "form").events.submit({ preventDefault() {} });
   await settle();
   assert.equal(model.readRecords(fixture.content())[0].minutes, 50);
+  assert.equal(model.readRecords(fixture.content())[0].hour,"18");
   render(plugin).find((el) => el.options.text === "删除").events.click();
   assert.equal(model.readRecords(fixture.content()).length, 1);
   render(plugin).find((el) => el.options.text === "确认删除").events.click();
@@ -587,4 +591,11 @@ test("删除整块可见运动内容后，残留隐藏数据不会恢复已删�
  const updated=model.writeRecords(footer,[next]);
  assert.deepEqual(model.readRecords(updated),[next]);
  assert.equal((updated.match(/exercise:data/g)||[]).length,1);
+});
+
+test("运动小时可选、Markdown 往返，外部修改时间触发冲突且快捷模板不继承",()=>{
+ const timed={...training(),hour:"18"},old=training("old");const markdown=model.writeRecords("# 日记\r\n",[timed,old]);
+ assert.match(markdown,/运动时间：18时/);assert.deepEqual(model.readRecords(markdown),[timed,old]);
+ const changed=markdown.replace("运动时间：18时","运动时间：19时");assert.equal(model.readRecords(changed)[0].hour,"19");assert.throws(()=>model.changeRecord(changed,timed,timed),/外部修改/);
+ assert.equal(options.template(timed).hour,undefined);assert.throws(()=>model.writeRecords("",[{...timed,hour:"24"}]),/时间/);
 });

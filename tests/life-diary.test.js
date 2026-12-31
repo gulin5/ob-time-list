@@ -55,6 +55,7 @@ class Element {
   createSpan(options) { return this.createEl("span", options); }
   addEventListener(event, callback) { this.events[event] = callback; }
   addClass() {}
+  empty() { this.children=[]; }
   setText(text) { this.text = text; }
   checkValidity() { return true; }
   find(predicate) { return predicate(this) ? this : this.children.map((child) => child.find(predicate)).find(Boolean); }
@@ -724,36 +725,21 @@ test("总结页十条学习记录图表互斥，时长同步，运动饮食使�
   assert.equal(expense.find((el) => el.options.cls === "time-list-review-total").options.text, "¥32.50");
 });
 
-test("饮食热量可选，写入日记并准确恢复，不将空值当零", async () => {
-  const date = h.todayKey();
-  const plugin = new Plugin();
-  plugin.settings = { dailyFolder: "Daily" };
-  plugin.state = { lifeRecords: { [date]: h.normalizeLifeRecord({ meals: { breakfast: { source: "home" } } }) } };
-  plugin.lifeDrafts = new Map();
-  plugin.render = () => {};
-  plugin.syncLifeRecordToDailyNote = async (day, record) => { plugin.state.lifeRecords[day] = h.normalizeLifeRecord(record); };
-  const view = () => { const root = new Element(); plugin.renderMealRecords(root); return root; };
-  let root = view();
-  const input = root.find((el) => el.options.attr?.["aria-label"] === "早餐热量");
-  assert.ok(input);
-  input.value = "450.5";
-  await input.events.change();
-  const record = plugin.getLifeRecord(date);
-  assert.equal(record.meals.breakfast.calories, 450.5);
-  const markdown = h.buildLifeRecordBlock(record, date);
-  assert.match(markdown, /早餐热量：450.5 kcal/);
-  assert.equal(h.parseLifeRecordBlock(markdown, date).meals.breakfast.calories, 450.5);
-  assert.equal(h.parseLifeRecordBlock(markdown, date).meals.lunch.calories, undefined);
-  root = view();
-  const cleared = root.find((el) => el.options.attr?.["aria-label"] === "早餐热量");
-  cleared.value = "";
-  await cleared.events.change();
-  assert.equal(plugin.getLifeRecord(date).meals.breakfast.calories, undefined);
-  assert.equal(h.normalizeLifeRecord({ meals: { breakfast: { source: "skip", calories: 123 } } }).meals.breakfast.calories, undefined);
+test("饮食小时与多次加餐可保存、删除、往返，隐藏热量输入但保留历史数据",async()=>{
+ const date=h.todayKey(),plugin=new Plugin();
+ plugin.settings={dailyFolder:"Daily"};plugin.state={lifeRecords:{[date]:h.normalizeLifeRecord({meals:{breakfast:{source:"home",calories:450.5}}})}};plugin.lifeDrafts=new Map();plugin.render=()=>{};
+ plugin.syncLifeRecordToDailyNote=async(day,record)=>{plugin.state.lifeRecords[day]=h.normalizeLifeRecord(record);};
+ const root=new Element();plugin.renderMealRecords(root);
+ const query=label=>root.find(el=>el.options.attr?.["aria-label"]===label);
+ assert.equal(query("早餐热量"),undefined);const hour=query("早餐时间");hour.events.click();const menu=query("早餐时间小时选择");assert.equal(menu.hidden,false);assert.equal(menu.children.length,16);assert.ok(query("早餐时间 07时"));assert.ok(query("早餐时间 21时"));assert.equal(query("早餐时间 06时"),undefined);await query("早餐时间 07时").events.click();assert.equal(menu.hidden,true);
+ const food=query("加餐内容"),snackHour=query("加餐时间");food.value="猕猴桃";snackHour.events.click();query("加餐时间 10时").events.click();await query("添加加餐").events.click();food.value="牛奶";snackHour.events.click();query("加餐时间 16时").events.click();await query("添加加餐").events.click();
+ const record=plugin.getLifeRecord(date),markdown=h.buildLifeRecordBlock(record,date);assert.match(markdown,/早餐时间：07时/);assert.match(markdown,/加餐（10时）：猕猴桃/);assert.equal(record.meals.breakfast.calories,450.5);assert.deepEqual(plain(h.parseLifeRecordBlock(markdown,date)),plain(record));assert.equal(record.snacks.length,2);
+ await query("删除加餐 1").events.click();assert.deepEqual(plain(plugin.getLifeRecord(date).snacks),[{food:"牛奶",hour:"16"}]);
+ assert.equal(h.hasLifeRecord({snacks:[{food:"苹果",hour:"15"}]}),true);
+ plugin.calendarNoteCache=new Map();const trajectory=plugin.buildDailyTrajectory(date);assert.ok(trajectory.timed.some(e=>e.title==="早餐"&&e.time==="07:00"));assert.ok(trajectory.timed.some(e=>e.title==="加餐"&&e.time==="16:00"&&e.detail==="牛奶"));
 });
 
-
-test("饮食面板固定节点，选择和自动保存不重建页面，同上次一键复用真实食物与热量", async () => {
+test("饮食面板固定节点，选择和自动保存不重建页面，同上次一键复用食物而不复制历史热量或时间", async () => {
   const date = h.todayKey(), previous = h.shiftDateKey(date, -1);
   const plugin = new Plugin();
   plugin.settings = { dailyFolder: "Daily" };
@@ -772,18 +758,18 @@ test("饮食面板固定节点，选择和自动保存不重建页面，同上�
   plugin.renderMealRecords(root);
   const query = (label) => root.find((el) => el.options.attr?.["aria-label"] === label);
   const meal = query("早餐");
-  const food = query("早餐内容"), kcal = query("早餐热量"), quality = query("早餐感受");
-  assert.ok(meal && food && kcal && quality);
+  const food = query("早餐内容"), hour = query("早餐时间"), quality = query("早餐感受");
+  assert.ok(meal && food && hour && quality);
   assert.equal(food.disabled, true);
   assert.equal(quality.find((el) => el.tag === "button").disabled, true);
   await query("早餐同上次").events.click();
   assert.equal(cleared, 0);
   assert.equal(query("早餐"), meal);
   assert.equal(query("早餐内容"), food);
-  assert.equal(query("早餐热量"), kcal);
+  assert.equal(query("早餐时间"), hour);
   assert.equal(food.disabled, false);
   assert.equal(food.value, "牛奶和鸡蛋");
-  assert.equal(plugin.getLifeRecord(date).meals.breakfast.calories, 450);
+  assert.equal(plugin.getLifeRecord(date).meals.breakfast.calories, undefined);
   food.value = "酸奶、鸡蛋";
   await food.events.change();
   const markdown = h.buildLifeRecordBlock(plugin.getLifeRecord(date), date);
@@ -940,13 +926,39 @@ test("新建任务和共用导航图标只保留一个无障碍提示",()=>{
  assert.ok(create);assert.equal(create.options.attr.title,undefined);
 });
 
-test("总结页经典、猫咪、陪伴三种风格独立切换，统计内容不变且保存失败恢复",async()=>{
+test("总结页经典、猫咪两种风格切换，旧陪伴设置自动回退，统计内容不变且保存失败恢复",async()=>{
  const p=new Plugin(),date=h.todayKey();p.settings={dailyFolder:"Daily",summaryChartMode:"bars"};p.state={tasks:[{date,title:"阅读",status:"completed",actualMinutes:50}],lifeRecords:{[date]:h.normalizeLifeRecord({meals:{breakfast:{source:"home",calories:300}}})}};p.summaryExercise={date,records:[{project:"步行",minutes:20}]};p.render=()=>{};let saved;p.savePluginData=async()=>{saved=p.settings.summaryVisualStyle;};
  const render=()=>{const root=new Element();p.renderSummary(root);return root;};
  const has=(root,cls)=>!!root.find(el=>el.options.cls===cls);
  let root=render();assert.equal(p.getSummaryVisualStyle(),"cats");assert.ok(has(root,"time-list-review-cat is-study"));assert.ok(has(root,"time-list-review-cat is-exercise"));assert.ok(has(root,"time-list-review-cat is-meals"));
  await p.setSummaryVisualStyle("classic");assert.equal(saved,"classic");root=render();assert.ok(!has(root,"time-list-review-cat is-study"));assert.ok(!has(root,"time-list-review-cat is-companion"));
- await p.setSummaryVisualStyle("companion");assert.equal(saved,"companion");root=render();assert.ok(has(root,"time-list-review-cat is-study is-companion"));assert.ok(!has(root,"time-list-review-cat is-exercise"));assert.equal(root.find(el=>el.options.cls==="time-list-review-study time-list-review-section")?.options?.cls,undefined);
+ assert.equal(await p.setSummaryVisualStyle("companion"),false);assert.equal(saved,"classic");p.settings.summaryVisualStyle="companion";assert.equal(p.getSummaryVisualStyle(),"cats");root=render();assert.ok(has(root,"time-list-review-cat is-study"));await p.setSummaryVisualStyle("classic");root=render();
  assert.ok(root.find(el=>el.options.text==="50m"));assert.ok(root.find(el=>el.options.text==="300 kcal"));assert.equal(p.settings.summaryChartMode,"bars");
- p.savePluginData=async()=>{throw Error("disk");};assert.equal(await p.setSummaryVisualStyle("cats"),false);assert.equal(p.getSummaryVisualStyle(),"companion");
+ p.savePluginData=async()=>{throw Error("disk");};assert.equal(await p.setSummaryVisualStyle("cats"),false);assert.equal(p.getSummaryVisualStyle(),"classic");
+});
+
+test("今日轨迹区分实际、补录与三餐参考时间，未标时间仍使用同一轴",()=>{
+ const p=new Plugin(),date="2026-12-31",next="2027-01-01";p.settings={};
+ p.state={lifeRecords:{[date]:h.normalizeLifeRecord({sleepTime:"23:00",wakeTime:"07:00",waterEntries:[{ml:150,time:"09:00"}],bowelTimes:["09:00"],meals:{breakfast:{source:"home"}}}),[next]:h.normalizeLifeRecord({sleepTime:"22:30"})}};
+ p.calendarNoteCache=new Map([[date,[{id:"a",title:"阅读",status:"completed",actualMinutes:120,manualEntries:[{id:"m",minutes:120,recordedAt:date+"T21:00:00"}]},{id:"b",title:"英语",status:"completed",actualMinutes:30,pomodoros:[{id:"p",minutes:30,startedAt:date+"T10:00:00",endedAt:date+"T10:30:00"}]}]]]);
+ p.exerciseSnapshots=new Map([[date,{records:[{project:"步行",minutes:40,hour:"17"}]}]]);
+ p.happinessSnapshots=new Map([[date,{records:[{time:"18:00",text:"看到了晚霞"},{time:"",text:"一杯热茶"}]}]]);
+ const result=p.buildDailyTrajectory(date);
+ assert.deepEqual(plain(result.timed.map(e=>[e.time,e.title])),[["07:00","起床"],["08:00","早餐"],["09:00","喝水"],["09:00","排便"],["10:00","英语"],["17:00","步行"],["18:00","幸福时刻"],["21:00","阅读"],["22:30","睡觉"]]);
+ assert.ok(result.timed.some(e=>e.title==="阅读"&&e.detail==="2h"));assert.ok(result.timed.some(e=>e.title==="步行"&&e.time==="17:00"&&e.estimate));assert.ok(result.timed.some(e=>e.title==="早餐"&&e.estimate));assert.ok(result.untimed.some(e=>e.detail==="一杯热茶"));assert.ok(!result.untimed.some(e=>e.title==="阅读"));
+ const root=new Element();p.renderSummaryTimeline(root,date,{embedded:true});assert.ok(root.find(e=>e.options.text==="今日轨迹"));assert.ok(!root.find(e=>e.options.text==="当日记录 · 未标时间"));
+ const timeline=root.find(e=>e.options.cls==="time-list-trajectory-timeline");assert.equal(timeline.children.length,8+result.untimed.length);assert.ok(root.find(e=>e.options.text==="约08:00"));assert.equal(timeline.children.filter(e=>e.options.cls==="time-list-trajectory-row is-untimed").length,result.untimed.length);
+});
+
+test("今日轨迹点击跳到同一天对应记录，跨日睡眠与旧学习日期不跳错",async()=>{
+ const p=new Plugin(),today=h.todayKey(),old=h.shiftDateKey(today,-4),yesterday=h.shiftDateKey(today,-1);
+ p.settings={dailyFolder:"Daily"};p.render=()=>{};const opened=[];p.findDailyNoteFile=date=>({basename:date});p.app={workspace:{getLeaf:()=>({openFile:async(file)=>opened.push(file.basename)})}};
+ await p.openTrajectoryRecord({kind:"study",date:yesterday,target:"task-1"},yesterday);assert.equal(p.currentTab,"tasks");assert.equal(p.getTaskDate(),yesterday);
+ await p.openTrajectoryRecord({kind:"study",date:old},old);assert.deepEqual(opened,[old]);
+ await p.openTrajectoryRecord({kind:"meal",date:old,target:"lunch"},old);assert.equal(p.recordsTab,"meals");assert.equal(p.mealDate,old);
+ await p.openTrajectoryRecord({kind:"exercise",date:old,target:"exercise-1"},old);assert.equal(p.recordsTab,"exercise");assert.equal(p.exerciseUI.date,old);
+ await p.openTrajectoryRecord({kind:"sleep",date:yesterday},old);assert.equal(p.currentTab,"life");assert.equal(p.lifeDate,yesterday);
+ await p.openTrajectoryRecord({kind:"happy",date:old},old);assert.equal(p.currentTab,"diary");assert.equal(p.diaryDate,old);
+ p.state={lifeRecords:{[old]:h.normalizeLifeRecord({meals:{breakfast:{source:"home"}}})}};p.calendarNoteCache=new Map();
+ const root=new Element();p.renderSummaryTimeline(root,old,{embedded:true});await root.find(e=>e.options.attr?.["aria-label"]==="查看 早餐 "+old).events.click();assert.equal(p.recordsTab,"meals");assert.equal(p.mealDate,old);
 });

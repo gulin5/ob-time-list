@@ -167,7 +167,7 @@ class TimeListSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("总结页风格")
       .setDesc("只切换总结页的装饰，记录和图表数据不变。")
-      .addDropdown(dropdown=>dropdown.addOption("classic","经典").addOption("cats","猫咪").addOption("companion","陪伴").setValue(this.plugin.getSummaryVisualStyle()).onChange(async value=>{
+      .addDropdown(dropdown=>dropdown.addOption("classic","经典").addOption("cats","猫咪").setValue(this.plugin.getSummaryVisualStyle()).onChange(async value=>{
         if(!await this.plugin.setSummaryVisualStyle(value))dropdown.setValue(this.plugin.getSummaryVisualStyle());
       }));
 
@@ -471,6 +471,7 @@ class DailyTimeListPlugin extends Plugin {
     await this.loadExpenseConfig();
     const exerciseSnapshots = new Map();
     const expenseSnapshots = new Map();
+    const happinessSnapshots = new Map();
     const tasks = [];
     const lifeRecords = {};
     const dismissedHabitTasks = {};
@@ -499,6 +500,10 @@ class DailyTimeListPlugin extends Plugin {
         const records = parseDailyNoteTasks(content, date);
         tasks.push(...records);
         cache.set(date, dedupeTasks([...(cache.get(date) || []), ...records]));
+        if (content.includes("幸福时刻")) {
+          try { const records = parseHappinessRecordBlock(content,date); if (records.length) happinessSnapshots.set(date,{records}); }
+          catch (error) { happinessSnapshots.set(date,{records:[],error:error.message}); }
+        }
         const life = parseLifeRecordBlock(content, date);
         if (life) lifeRecords[date] = life;
         const runtime = parseDailyRuntime(content);
@@ -516,6 +521,7 @@ class DailyTimeListPlugin extends Plugin {
       this.fileReadError = "";
       this.summaryExercise = { date: todayKey(), ...(exerciseSnapshots.get(todayKey()) || { records: [], activity: {} }) };
       this.expenseSnapshots = expenseSnapshots;
+      this.happinessSnapshots = happinessSnapshots;
       this.exerciseSnapshots = exerciseSnapshots;
       exercisePanel.syncFromFiles(this, exerciseSnapshots);
     } catch (error) {
@@ -526,6 +532,7 @@ class DailyTimeListPlugin extends Plugin {
       this.summaryExercise = null;
       this.expenseSnapshots = new Map();
       this.exerciseSnapshots = new Map();
+      this.happinessSnapshots = new Map();
       exercisePanel.syncFromFiles(this, new Map(), error.message);
       throw error;
     }
@@ -960,6 +967,7 @@ class DailyTimeListPlugin extends Plugin {
       const status = task.status || "pending";
       const item = section.createDiv({
         cls: `time-list-task time-list-task--${status}`,
+        attr:{"data-trajectory-target":"task:"+task.id},
       });
 
       const top = item.createDiv({ cls: "time-list-task-top" });
@@ -986,11 +994,11 @@ class DailyTimeListPlugin extends Plugin {
 
 
   getSummaryVisualStyle() {
-    return ["classic","cats","companion"].includes(this.settings?.summaryVisualStyle)?this.settings.summaryVisualStyle:"cats";
+    return ["classic","cats"].includes(this.settings?.summaryVisualStyle)?this.settings.summaryVisualStyle:"cats";
   }
 
   async setSummaryVisualStyle(value) {
-    if(!["classic","cats","companion"].includes(value))return false;
+    if(!["classic","cats"].includes(value))return false;
     const previous=this.settings.summaryVisualStyle;
     if(previous===value)return true;
     this.settings.summaryVisualStyle=value;
@@ -1012,7 +1020,7 @@ class DailyTimeListPlugin extends Plugin {
     const dateBlock = header.createDiv();
     dateBlock.createDiv({ cls: "time-list-review-eyebrow", text: "DAILY REVIEW / 每日总结" });
     dateBlock.createEl("strong", { cls: "time-list-review-date", text: date.replaceAll("-", ".") });
-    if(this.getSummaryVisualStyle()==="companion")header.createSpan({cls:"time-list-review-cat is-study is-companion",attr:{"aria-hidden":"true"}});
+
     const right = header.createDiv({ cls: "time-list-review-header-right" });
     const controls = right.createDiv({ cls: "time-list-review-controls", attr: { role: "group", "aria-label": "学习图表样式" } });
     for (const [key, title] of [["ring", "环形图"], ["bars", "进度条"]]) {
@@ -1261,7 +1269,7 @@ class DailyTimeListPlugin extends Plugin {
     });
     add.disabled=!!(draft.happinessSaving||draft.happinessError);
     if(!draft.happinessError&&!draft.happiness?.length)return;
-    const card=parent.createDiv({cls:"time-list-happiness-card"});
+    const card=parent.createDiv({cls:"time-list-happiness-card",attr:{"data-trajectory-target":"happiness"}});
     if(draft.happinessError){card.createDiv({cls:"time-list-life-error",text:draft.happinessError});return;}
     for(const [index,moment] of (draft.happiness||[]).entries()){
       const row=card.createDiv({cls:"time-list-happiness-row"});
@@ -1448,7 +1456,7 @@ class DailyTimeListPlugin extends Plugin {
     const live = date === todayKey();
     const target = live ? sleepCheckinDate(new Date()) : date;
     const sleepRecord = target === date ? record : this.sleepRecordForDate(target);
-    const row = states.createDiv({ cls: "time-list-life-choice-row time-list-life-sleep-checkin", attr: { role: "group", "aria-label": "睡眠记录" } });
+    const row = states.createDiv({ cls: "time-list-life-choice-row time-list-life-sleep-checkin", attr: { role: "group", "aria-label": "睡眠记录","data-trajectory-target":"sleep" } });
     const heading = row.createDiv({ cls: "time-list-life-sleep-heading" });
     heading.createSpan({ cls: "time-list-life-choice-label", text: "睡眠" });
     const duration = getSleepMinutes(record.sleepTime, record.wakeTime);
@@ -1543,14 +1551,18 @@ class DailyTimeListPlugin extends Plugin {
       sync();
       try { await pending; } finally { sync(); }
     };
+    const hourPicker=recordHourPicker.create(section,appendInlineIcon);
     for (const [key, label] of LIFE_MEALS) {
-      const row = meals.createDiv({ cls: "time-list-life-meal time-list-meal-fixed", attr: { role: "group", "aria-label": label } });
+      const row = meals.createDiv({ cls: "time-list-life-meal time-list-meal-fixed", attr: { role: "group", "aria-label": label,"data-trajectory-target":key } });
       const heading = row.createDiv({ cls: "time-list-meal-heading" });
       heading.createEl("strong", { text: label });
       const repeat = heading.createEl("button", { cls: "time-list-meal-repeat", text: "同上次", attr: { type: "button", "aria-label": label + "同上次" } });
       repeat.addEventListener("click", () => {
         const previous = this.getPreviousMeal(date, key);
-        if (previous) return update((next) => { next.meals[key] = { ...previous }; });
+        if (previous) return update((next) => {
+          const current = next.meals[key];
+          next.meals[key] = {source:previous.source,quality:previous.quality,...(previous.food?{food:previous.food}:{}),...(current.hour?{hour:current.hour}:{}),...(current.calories!==undefined?{calories:current.calories}:{})};
+        });
       });
       const group = (name, options, field, onChange) => {
         const line = row.createDiv({ cls: "time-list-meal-choice-line", attr: { role: "group", "aria-label": name } });
@@ -1564,7 +1576,7 @@ class DailyTimeListPlugin extends Plugin {
       const sourceButtons = group(label + "来源", LIFE_MEAL_SOURCES, "source", (value) => update((next) => {
         const meal = next.meals[key];
         meal.source = meal.source === value ? "" : value;
-        if (!meal.source || meal.source === "skip") { meal.quality = ""; delete meal.calories; delete meal.food; }
+        if (!meal.source || meal.source === "skip") { meal.quality = ""; delete meal.calories; delete meal.food; delete meal.hour; }
       }));
       const qualityButtons = group(label + "感受", LIFE_MEAL_QUALITIES, "quality", (value) => {
         const meal = getRecord().meals[key];
@@ -1573,26 +1585,40 @@ class DailyTimeListPlugin extends Plugin {
       });
       const optional = row.createDiv({ cls: "time-list-meal-optional" });
       const food = optional.createEl("input", { attr: { type: "text", placeholder: "吃了什么（选填）", "aria-label": label + "内容" } });
-      const energy = optional.createDiv({ cls: "time-list-meal-calorie-field" });
-      const kcal = energy.createEl("input", { attr: { type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: "—", "aria-label": label + "热量" } });
-      energy.createSpan({ text: "kcal" });
+      const hour = hourPicker(optional,label+"时间","约"+({breakfast:"08",lunch:"12",dinner:"18"}[key])+"时",value=>{
+        if (!getRecord().meals[key].source || getRecord().meals[key].source === "skip") return;
+        return update(next=>{if(value)next.meals[key].hour=value;else delete next.meals[key].hour;});
+      });
       food.addEventListener("change", () => {
         const value = normalizeMealFood(food.value);
         if (!getRecord().meals[key].source || getRecord().meals[key].source === "skip") return;
         return update((next) => { if (value) next.meals[key].food = value; else delete next.meals[key].food; });
       });
-      kcal.addEventListener("change", () => {
-        const value = normalizeMealCalories(kcal.value);
-        const meal = getRecord().meals[key];
-        if (!meal.source || meal.source === "skip") return;
-        if (String(kcal.value).trim() && value === undefined) { kcal.value = meal.calories ?? ""; notice("热量需为非负数字"); return; }
-        return update((next) => { if (value === undefined) delete next.meals[key].calories; else next.meals[key].calories = value; });
-      });
-      controls.push({ key, repeat, sourceButtons, qualityButtons, food, kcal });
+      controls.push({ key, repeat, sourceButtons, qualityButtons, food, hour });
     }
+    const snacks = meals.createDiv({cls:"time-list-life-meal time-list-meal-fixed time-list-snacks",attr:{role:"group","aria-label":"加餐","data-trajectory-target":"snacks"}});
+    const snackHead=snacks.createDiv({cls:"time-list-meal-heading"});
+    snackHead.createEl("strong",{text:"加餐"});
+    const snackForm=snacks.createDiv({cls:"time-list-snack-form"});
+    const snackFood=snackForm.createEl("input",{attr:{type:"text",placeholder:"水果、零食…", "aria-label":"加餐内容"}});
+    const snackHour=hourPicker(snackForm,"加餐时间");
+    const currentHour=new Date().getHours();
+    snackHour.setValue(date===todayKey()&&currentHour>=7&&currentHour<=21?pad2(currentHour):"");
+    const snackAdd=snackForm.createEl("button",{cls:"time-list-snack-add",attr:{type:"button","aria-label":"添加加餐"}});
+    appendInlineIcon(snackAdd,"plus");
+    const addSnack=()=>{
+      const food=normalizeMealFood(snackFood.value),hour=normalizeMealHour(snackHour.value);
+      if(!food)return;
+      snackFood.value="";
+      return update(next=>next.snacks.push({food,hour}));
+    };
+    snackAdd.addEventListener("click",addSnack);
+    snackFood.addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.isComposing){event.preventDefault();addSnack();}});
+    const snackList=snacks.createDiv({cls:"time-list-snack-list"});
+    let snackSignature="";
 
     const health = checkin.createDiv({ cls: "time-list-meal-health" });
-    const water = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "喝水" } });
+    const water = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "喝水","data-trajectory-target":"water" } });
     const waterHead = water.createDiv({ cls: "time-list-meal-heading" });
     waterHead.createEl("strong", { text: "喝水" });
     const waterTotal = waterHead.createSpan({ cls: "time-list-meal-health-total" });
@@ -1605,7 +1631,7 @@ class DailyTimeListPlugin extends Plugin {
     const undoWater = waterActions.createEl("button", { cls: "time-list-meal-health-undo", attr: { type: "button", "aria-label": "撤销上次喝水" } });
     appendInlineIcon(undoWater, "undo-2");
     undoWater.addEventListener("click", () => { if (getRecord().waterEntries.length) return update((next) => { next.waterEntries.pop(); }); });
-    const bowel = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "排便" } });
+    const bowel = health.createDiv({ cls: "time-list-meal-health-card", attr: { role: "group", "aria-label": "排便","data-trajectory-target":"bowel" } });
     const bowelHead = bowel.createDiv({ cls: "time-list-meal-heading" });
     bowelHead.createEl("strong", { text: "排便" });
     const bowelTotal = bowelHead.createSpan({ cls: "time-list-meal-health-total" });
@@ -1639,11 +1665,24 @@ class DailyTimeListPlugin extends Plugin {
         }
         const previous = this.getPreviousMeal(date, item.key);
         item.repeat.disabled = !previous;
-        item.repeat.setAttribute?.("title", previous ? [lifeMealSourceText(previous.source), lifeMealQualityText(previous.quality), previous.food, previous.calories === undefined ? "" : previous.calories + " kcal"].filter(Boolean).join(" · ") : "暂无可沿用的历史记录");
-        item.food.disabled = item.kcal.disabled = !enabled;
+        item.repeat.setAttribute?.("title", previous ? [lifeMealSourceText(previous.source), lifeMealQualityText(previous.quality), previous.food].filter(Boolean).join(" · ") : "暂无可沿用的历史记录");
+        item.food.disabled = item.hour.button.disabled = !enabled;
+        if(!enabled)item.hour.close();
         // Never overwrite a field while the user is typing. The native change event saves it on blur.
         if (item.food.ownerDocument?.activeElement !== item.food) item.food.value = meal.food || "";
-        if (item.kcal.ownerDocument?.activeElement !== item.kcal) item.kcal.value = meal.calories ?? "";
+        item.hour.setValue(meal.hour || "");
+      }
+      const signature=JSON.stringify(record.snacks);
+      if(signature!==snackSignature){
+        snackSignature=signature;snackList.empty();
+        record.snacks.forEach((snack,index)=>{
+          const row=snackList.createDiv({cls:"time-list-snack-row"});
+          row.createSpan({cls:"time-list-snack-time",text:snack.hour?snack.hour+"时":""});
+          row.createSpan({cls:"time-list-snack-food",text:snack.food});
+          const remove=row.createEl("button",{cls:"time-list-snack-remove",attr:{type:"button","aria-label":"删除加餐 "+(index+1)}});
+          appendInlineIcon(remove,"trash-2");
+          remove.addEventListener("click",()=>{if(JSON.stringify(getRecord().snacks)===signature)return update(next=>next.snacks.splice(index,1));});
+        });
       }
     };
     this.mealView = { section, context: this.mealViewContext(date), sync };
@@ -2090,7 +2129,7 @@ class DailyTimeListPlugin extends Plugin {
     if (metric === "study") addIconButton(
       right,
       isTimelineView ? "calendar" : "history",
-      isTimelineView ? "切换到日历" : "切换到时间线",
+      isTimelineView ? "切换到日历" : "切换到今日轨迹",
       () => {
         this.calendarPanelMode = isTimelineView ? "month" : "timeline";
         this.render();
@@ -2496,49 +2535,145 @@ class DailyTimeListPlugin extends Plugin {
       }
     }
   }
+  buildDailyTrajectory(focusDate) {
+    const life = this.getLifeRecord(focusDate);
+    const nextLife = this.getLifeRecord(shiftDateKey(focusDate, 1));
+    const timed = [], untimed = [], warnings = [];
+    const add = (kind, title, detail, time = "", estimate = false, target = "") => {
+      const event = {kind, title, detail, time:normalizeEntryTime(time), estimate,target,date:focusDate};
+      (event.time ? timed : untimed).push(event);
+    };
+    const todaySleep = getLifeSleepDate({...life,date:focusDate}) === focusDate;
+    if (todaySleep && normalizeEntryTime(life.sleepTime)) add("sleep","睡觉","",life.sleepTime);
+    if (normalizeEntryTime(life.wakeTime)) {
+      const duration = getSleepMinutes(life.sleepTime,life.wakeTime);
+      add("wake","起床",duration ? "睡眠记录 "+formatCompactMinutes(duration) : "",life.wakeTime);
+    }
+    for (const task of sortTasks(this.getCalendarTasksForDate(focusDate))) {
+      const manual = normalizeManualEntries(task.manualEntries);
+      const sessions = normalizePomodoros(task.pomodoros);
+      const known = manual.reduce((sum,item)=>sum+item.minutes,0)+sessions.reduce((sum,item)=>sum+item.minutes,0);
+      let other = Math.max(0,(Number(task.actualMinutes)||0)-known);
+      for (const item of manual) {
+        const recordedAt = normalizeTimestamp(item.recordedAt);
+        if (isTimestampOnDate(recordedAt,focusDate)) add("study",task.title,formatCompactMinutes(item.minutes),formatTimeOfDay(recordedAt),false,task.id);
+        else other += item.minutes;
+      }
+      for (const item of sessions) {
+        const start = normalizeTimestamp(item.startedAt), end = normalizeTimestamp(item.endedAt);
+        const startToday = isTimestampOnDate(start,focusDate), endToday = isTimestampOnDate(end,focusDate);
+        if (!startToday && !endToday) { other += item.minutes; continue; }
+        const time = formatTimeOfDay(startToday ? start : end);
+        let detail = formatCompactMinutes(item.minutes);
+        if (startToday && endToday) detail += " · 至 "+formatTimeOfDay(end);
+        else if (startToday && end) detail += " · 跨日计时";
+        else if (endToday && start) detail += " · 跨日结束";
+        else detail += startToday ? " · 开始" : " · 结束";
+        add("study",task.title,detail,time,false,task.id);
+      }
+      if (other > 0) add("study",task.title,formatCompactMinutes(other),"",false,task.id);
+    }
+    for (const [key,label] of LIFE_MEALS) {
+      const meal = life.meals[key];
+      if (meal?.source) {
+        const source = LIFE_MEAL_SOURCES.find(([value])=>value===meal.source)?.[1] || "";
+        const referenceTime = meal.hour?meal.hour+":00":{breakfast:"08:00",lunch:"12:00",dinner:"18:00"}[key];
+        add("meal",label,[source,meal.food].filter(Boolean).join(" · "),referenceTime,true,key);
+      }
+    }
+    for(const snack of life.snacks)add("meal","加餐",snack.food,snack.hour?snack.hour+":00":"",Boolean(snack.hour),"snacks");
+    const exercise = this.getCalendarRecordDay(focusDate,"exercise");
+    if (exercise.error) warnings.push("运动记录读取失败");
+    else {
+      const records=this.exerciseSnapshots?.get(focusDate)?.records;
+      if(records?.length){for(const record of records)add("exercise",record.project,formatCompactMinutes(record.minutes),record.hour?record.hour+":00":"",Boolean(record.hour),record.id||"");}
+      else for(const project of exercise.projects||[])add("exercise",project.name,formatCompactMinutes(project.minutes));
+    }
+    for (const water of life.waterEntries) add("water","喝水",water.ml+" mL",water.time);
+    for (const time of life.bowelTimes) add("bowel","排便","",time);
+    const happiness = this.happinessSnapshots?.get(focusDate);
+    if (happiness?.error) warnings.push("幸福时刻读取失败");
+    else for (const moment of happiness?.records || []) add("happy","幸福时刻",moment.text,moment.time);
+    if (getLifeSleepDate({...nextLife,date:shiftDateKey(focusDate,1)}) === focusDate && normalizeEntryTime(nextLife.sleepTime)) {
+      add("sleep","睡觉","",nextLife.sleepTime);timed[timed.length-1].date=shiftDateKey(focusDate,1);
+    }
+    timed.sort((a,b)=>a.time.localeCompare(b.time)||Number(a.estimate)-Number(b.estimate));
+    return {timed,untimed,warnings};
+  }
+
+  async openTrajectoryRecord(event, focusDate) {
+    const date=event.date||focusDate,today=todayKey();
+    if(!isValidLifeDate(date))return false;
+    let target="";
+    switch(event.kind) {
+      case "study":
+        if(date!==today&&date!==shiftDateKey(today,-1)){
+          try{const file=this.findDailyNoteFile(date);if(!file)throw Error("当天日记文件不存在");await this.app.workspace.getLeaf("tab").openFile(file);return true;}
+          catch(error){notice(error.message);return false;}
+        }
+        this.currentTab="tasks";this.taskDate=date===today?"":date;target=event.target?"task:"+event.target:"";break;
+      case "sleep":case "wake":
+        this.currentTab="life";this.lifeDate=date>=today?"":date;this.lifeMonth=monthKey(date>today?today:date);target="sleep";break;
+      case "meal":case "water":case "bowel":
+        this.currentTab="records";this.recordsTab="meals";this.mealDate=date===today?"":date;target=event.kind==="meal"?event.target:event.kind;break;
+      case "exercise":
+        this.currentTab="records";this.recordsTab="exercise";
+        if(!this.exerciseUI||this.exerciseUI.folder!==this.settings.dailyFolder)this.exerciseUI={folder:this.settings.dailyFolder,date,days:new Map()};
+        else this.exerciseUI.date=date;
+        target=event.target?"exercise:"+event.target:"";break;
+      case "happy":
+        this.currentTab="diary";this.diaryDate=date;target="happiness";break;
+      default:return false;
+    }
+    this.render();
+    if(target){
+      const element=[...(this.view?.contentEl?.querySelectorAll?.("[data-trajectory-target]")||[])].find(el=>el.getAttribute("data-trajectory-target")===target);
+      element?.scrollIntoView?.({block:"nearest"});
+    }
+    return true;
+  }
+
   renderSummaryTimeline(parent, focusDate, options = {}) {
     const card = options.embedded
-      ? parent.createDiv({ cls: "time-list-calendar-detail time-list-calendar-detail--embedded" })
-      : parent.createDiv({ cls: "time-list-summary-card time-list-calendar-detail" });
+      ? parent.createDiv({ cls: "time-list-calendar-detail time-list-calendar-detail--embedded time-list-trajectory" })
+      : parent.createDiv({ cls: "time-list-summary-card time-list-calendar-detail time-list-trajectory" });
     const head = card.createDiv({ cls: "time-list-card-head" });
     appendInlineIcon(head, "history");
-    head.createEl("strong", { text: options.embedded ? "时间线" : formatCalendarDetailTitle(focusDate) });
-
-    const dayTasks = sortTasks(this.getCalendarTasksForDate(focusDate));
-    const entries = this.buildCalendarTimelineEntries(dayTasks, focusDate);
-    const timeline = card.createDiv({ cls: "time-list-calendar-footprint" });
-    if (entries.length === 0) {
-      timeline.createDiv({
-        cls: "time-list-empty",
-        text: dayTasks.length ? "这一天还没有可追踪的 time line 记录。" : "这一天还没有任务。",
-      });
-      return;
+    head.createEl("strong", { text: "今日轨迹" });
+    if (!options.embedded) head.createSpan({cls:"time-list-trajectory-date",text:focusDate});
+    if (this.fileReadError) { card.createDiv({cls:"time-list-empty",text:"日记读取失败"}); return; }
+    const {timed,untimed,warnings} = this.buildDailyTrajectory(focusDate);
+    const icons = {study:"book-open",sleep:"moon",wake:"sunrise",meal:"utensils",exercise:"dumbbell",water:"droplet",bowel:"circle",happy:"heart"};
+    const show = (parent,event) => {
+      const content = parent.createEl("button",{cls:"time-list-trajectory-event is-"+event.kind,attr:{type:"button","aria-label":"查看 "+event.title+" "+focusDate}});
+      content.addEventListener("click",()=>this.openTrajectoryRecord(event,focusDate));
+      const icon = content.createSpan({cls:"time-list-trajectory-icon"});
+      appendInlineIcon(icon,icons[event.kind]);
+      const body = content.createDiv({cls:"time-list-trajectory-event-body"});
+      body.createEl("strong",{text:event.title});
+      if(event.detail)body.createSpan({text:event.detail});
+    };
+    if (timed.length || untimed.length) {
+      const timeline = card.createDiv({cls:"time-list-trajectory-timeline"});
+      const createRow = (time,unknown=false,estimate=false) => {
+        const row = timeline.createDiv({cls:"time-list-trajectory-row"+(unknown?" is-untimed":estimate?" is-estimate":"")});
+        row.createSpan({cls:"time-list-trajectory-time",text:estimate?"约"+time:time,attr:unknown?{"aria-label":"未标时间"}:estimate?{"aria-label":"参考时段 "+time}:{}});
+        row.createDiv({cls:"time-list-trajectory-node",attr:{"aria-hidden":"true"}});
+        return row.createDiv({cls:"time-list-trajectory-events"});
+      };
+      let last = "", group;
+      for (const event of timed) {
+        const key = event.time+(event.estimate?"-estimate":"");
+        if (key !== last) {
+          last = key;
+          group = createRow(event.time,false,event.estimate);
+        }
+        show(group,event);
+      }
+      for (const event of untimed) show(createRow("",true),event);
     }
-
-    const totalTimelineMinutes = Math.max(1, entries.reduce((sum, entry) => sum + Math.max(1, Number(entry.minutes) || 0), 0));
-    const pixelsPerMinute = Math.min(1.2, Math.max(0.55, 320 / totalTimelineMinutes));
-    entries.forEach((entry) => {
-      const minutes = Math.max(1, Number(entry.minutes) || 0);
-      const rowHeight = Math.max(34, Math.round(minutes * pixelsPerMinute));
-      const row = timeline.createDiv({
-        cls: "time-list-calendar-footprint-item",
-        attr: {
-          style: `--timeline-row-height:${rowHeight}px`,
-        },
-      });
-      row.createDiv({
-        cls: "time-list-calendar-footprint-time",
-        text: entry.hasTime
-          ? entry.kind === "pomodoro"
-            ? formatTimeRange(entry.startedAt, entry.endedAt)
-            : formatTimeOfDay(entry.recordedAt)
-          : "未记录时间",
-      });
-      row.createDiv({ cls: "time-list-calendar-footprint-axis" });
-      const body = row.createDiv({ cls: "time-list-calendar-footprint-body" });
-      body.createEl("strong", { text: entry.taskTitle });
-      body.createEl("span", { text: formatCompactMinutes(entry.minutes) });
-    });
+    if (!timed.length && !untimed.length && !warnings.length) card.createDiv({cls:"time-list-empty",text:"这一天还没有记录。"});
+    for (const warning of warnings) card.createDiv({cls:"time-list-empty",text:warning});
   }
 
   renderMiniMetric(parent, label, value) {
@@ -4698,6 +4833,7 @@ function normalizeLifeRecord(record = {}) {
     energyLevel: LIFE_ENERGY_LEVELS.some(([key]) => key === record?.energyLevel) ? record.energyLevel : "",
     mood: LIFE_MOOD_OPTIONS.some(([key]) => key === record?.mood) ? record.mood : "",
     emotions: normalizeLifeEmotions(record?.emotions),
+    snacks: normalizeSnacks(record?.snacks),
     waterEntries: normalizeWaterEntries(record?.waterEntries),
     bowelTimes: normalizeBowelTimes(record?.bowelTimes),
     exercise: {
@@ -4712,6 +4848,7 @@ function normalizeLifeRecord(record = {}) {
         quality: qualities.has(meal.quality) ? meal.quality : "",
         ...(sources.has(meal.source) && meal.source && meal.source !== "skip" && normalizeMealCalories(meal.calories) !== undefined ? { calories: normalizeMealCalories(meal.calories) } : {}),
         ...(sources.has(meal.source) && meal.source && meal.source !== "skip" && normalizeMealFood(meal.food) ? { food: normalizeMealFood(meal.food) } : {}),
+        ...(sources.has(meal.source) && meal.source && meal.source !== "skip" && normalizeMealHour(meal.hour) ? {hour:normalizeMealHour(meal.hour)} : {}),
       }];
     })),
   };
@@ -4737,6 +4874,14 @@ function normalizeBowelTimes(value) {
 }
 function normalizeMealFood(value) { return typeof value === "string" ? value.replace(/[\r\n]+/g, " ").trim() : ""; }
 
+function normalizeMealHour(value) {
+  const text=String(value??"").trim();
+  return /^(?:[01]\d|2[0-3])$/.test(text)?text:"";
+}
+function normalizeSnacks(value) {
+  return (Array.isArray(value)?value:[]).map(item=>({food:normalizeMealFood(item?.food),hour:normalizeMealHour(item?.hour)})).filter(item=>item.food);
+}
+
 function normalizeMealCalories(value) {
   if (value === null || value === undefined || String(value).trim() === "") return undefined;
   const number = Number(value);
@@ -4755,7 +4900,7 @@ function normalizeLifeTime(value) {
 
 function hasLifeRecord(record) {
   const normalized = normalizeLifeRecord(record);
-  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.menstruating || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.waterEntries.length || normalized.bowelTimes.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
+  return Boolean(normalized.earlyRise !== null || normalized.lateNight !== null || normalized.exercised !== null || normalized.footBath || normalized.menstruating || normalized.checkins.length || normalized.wakeTime || normalized.sleepTime || normalized.energy || normalized.energyState || normalized.energyLevel || normalized.mood || normalized.emotions.length || normalized.snacks.length || normalized.waterEntries.length || normalized.bowelTimes.length || normalized.exercise.type || normalized.exercise.minutes || normalized.exercise.note || LIFE_MEALS.some(([key]) => {
     const meal = normalized.meals[key];
     return meal.source || meal.quality;
   }));
@@ -4796,8 +4941,10 @@ function buildLifeRecordBlock(record, date) {
       lines.push(`> ${label}：${lifeMealSourceText(meal.source)}${meal.quality ? `（${lifeMealQualityText(meal.quality)}）` : ""}`);
       if (meal.calories !== undefined) lines.push(`> ${label}热量：${meal.calories} kcal`);
       if (meal.food) lines.push(`> ${label}内容：${meal.food}`);
+      if (meal.hour) lines.push(`> ${label}时间：${meal.hour}时`);
     }
   });
+  for(const snack of normalized.snacks) lines.push("> 加餐"+(snack.hour?"（"+snack.hour+"时）":"")+"："+snack.food);
   if (normalized.waterEntries.length) lines.push("> 饮水记录：" + normalized.waterEntries.map((item) => item.ml + " mL" + (item.time ? "@" + item.time : "")).join("、"));
   if (normalized.bowelTimes.length) lines.push("> 排便记录：" + normalized.bowelTimes.map((time) => time || "未记时间").join("、"));
   if (normalized.exercise.type) lines.push(`> 运动项目：${normalized.exercise.type}`);
@@ -4832,6 +4979,7 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
       quality: LIFE_MEAL_QUALITIES.find(([key, label]) => key && value.includes(label))?.[0] || "",
       calories: normalizeMealCalories(exerciseValueOf(label + "热量").replace(/\s*kcal$/i, "")),
       food: exerciseValueOf(label + "内容"),
+      hour: exerciseValueOf(label+"时间").replace(/时$/,""),
     };
   });
   return normalizeLifeRecord({
@@ -4854,6 +5002,7 @@ function parseLifeRecordBlock(markdown, expectedDate = "") {
       note: exerciseValueOf("运动备注"),
     },
     meals,
+    snacks: [...content.matchAll(/^> 加餐(?:（((?:[01]\d|2[0-3]))时）)?：([^\r\n]*)$/gm)].map(match=>({hour:match[1]||"",food:match[2]})),
     waterEntries: exerciseValueOf("饮水记录").split("、").map((item) => {
       const match = /^(\d+)\s*mL(?:@((?:[01]\d|2[0-3]):[0-5]\d))?$/.exec(item.trim());
       return match ? { ml: Number(match[1]), time: match[2] || "" } : null;
@@ -5556,6 +5705,56 @@ return { render };
 
 })();
 
+const recordHourPicker = (() => {
+"use strict";
+
+const pad2 = value=>String(value).padStart(2,"0");
+function normalizeHour(value){const text=String(value??"").trim();return /^(?:[01]\d|2[0-3])$/.test(text)?text:"";}
+function create(section,addIcon=(button)=>button.createSpan({cls:"time-list-hour-chevron",text:"⌄"})){
+    let openHourPicker=null;
+    section.addEventListener("pointerdown",event=>{if(openHourPicker&&!openHourPicker.anchor.contains(event.target))openHourPicker.close();});
+    const hourPicker = (parent,label,placeholder="时间",onChange=()=>{}) => {
+      const anchor=parent.createDiv({cls:"time-list-meal-hour-anchor"});
+      const button=anchor.createEl("button",{cls:"time-list-meal-hour",attr:{type:"button","aria-label":label,"aria-expanded":"false"}});
+      const text=button.createSpan({text:placeholder});
+      addIcon(button,"chevron-down");
+      const panel=anchor.createDiv({cls:"time-list-meal-hour-menu",attr:{"aria-label":label+"小时选择",role:"group"}});
+      panel.hidden=true;
+      const options=[];
+      const control={button,anchor,value:"",setValue(value){
+        control.value=normalizeHour(value);
+        text.setText(control.value?control.value+"时":placeholder);
+        for(const [value,option] of options){const active=value===control.value;option.classList?.toggle("is-active",active);option.setAttribute?.("aria-pressed",String(active));}
+      },close(){
+        panel.hidden=true;anchor.classList?.remove("is-open","opens-up");button.setAttribute?.("aria-expanded","false");if(openHourPicker===control)openHourPicker=null;
+      }};
+      const choose=(value)=>{control.setValue(value);control.close();button.focus?.();return onChange(value);};
+      for(const [value,title] of [["",placeholder],...Array.from({length:15},(_,i)=>[pad2(i+7),pad2(i+7)+"时"])]){
+        const option=panel.createEl("button",{cls:"time-list-hour-menu-option",text:title,attr:{type:"button","aria-label":label+" "+(value?title:"不指定"),"aria-pressed":"false"}});
+        option.addEventListener("click",()=>choose(value));options.push([value,option]);
+      }
+      const show=()=>{
+        openHourPicker?.close();openHourPicker=control;panel.hidden=false;anchor.classList?.add("is-open");button.setAttribute?.("aria-expanded","true");
+        const rect=button.getBoundingClientRect?.(),win=button.ownerDocument?.defaultView;
+        if(rect&&win){const viewport=win.visualViewport,top=viewport?.offsetTop||0,bottom=top+(viewport?.height||win.innerHeight),below=bottom-rect.bottom-8,above=rect.top-top-8,up=below<220&&above>below;anchor.classList?.toggle("opens-up",up);panel.style?.setProperty("max-height",Math.max(70,Math.min(240,up?above:below))+"px");}
+        const selected=options.find(([value])=>value===control.value)?.[1];if(selected&&Number.isFinite(selected.offsetTop))panel.scrollTop=Math.max(0,selected.offsetTop-55);
+      };
+      button.addEventListener("click",()=>{if(button.disabled)return;if(openHourPicker===control)control.close();else show();});
+      anchor.addEventListener("keydown",event=>{
+        if(event.key==="Escape"){control.close();button.focus?.();return;}
+        if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
+        event.preventDefault();if(panel.hidden)show();const current=options.findIndex(([,item])=>item===button.ownerDocument?.activeElement);
+        const index=event.key==="Home"?0:event.key==="End"?options.length-1:Math.max(0,Math.min(options.length-1,current<0?Math.max(0,options.findIndex(([v])=>v===control.value)):current+(event.key==="ArrowDown"?1:-1)));options[index]?.[1].focus?.();
+      });
+      anchor.addEventListener("focusout",event=>{if(event.relatedTarget&&!anchor.contains(event.relatedTarget))control.close();});
+      return control;
+    };
+  return hourPicker;
+}
+return {create,normalizeHour};
+
+})();
+
 const inlineRecordEditor = (() => {
 "use strict";
 
@@ -6089,6 +6288,7 @@ function validateRecord(record) {
   if (!record || typeof record.id !== "string" || !record.id || typeof record.project !== "string" || !record.project.trim()) throw new Error("运动项目不能为空");
   if (!Number.isFinite(record.minutes) || record.minutes <= 0) throw new Error("训练时长必须大于 0 分钟");
   for (const key of ["content", "details"]) if (typeof record[key] !== "string") throw new Error("训练内容格式不正确");
+  if(record.hour!==undefined&&!/^(?:[01]\d|2[0-3])$/.test(String(record.hour)))throw new Error("运动时间格式不正确");
   options.validate(record);
   return record;
 }
@@ -6133,7 +6333,7 @@ function unescapeText(text) {
 function recordSignature(value) {
   // A compact stable fingerprint distinguishes equal-duration sessions.
   // Full notes, options and measurements remain solely in visible Markdown.
-  const text=JSON.stringify([value.project,value.minutes,value.content,value.details,options.extras(value)]);
+  const text=JSON.stringify([value.project,value.minutes,value.content,value.details,options.extras(value),...(value.hour?[value.hour]:[])]);
   let hash=14695981039346656037n;
   for(const char of text){hash=BigInt.asUintN(64,(hash^BigInt(char.codePointAt(0)))*1099511628211n);}
   return hash.toString(36);
@@ -6155,6 +6355,8 @@ function parseVisible(visible, previous) {
       records.push(current); field = null; tagGroup = ""; continue;
     }
     if (current) {
+      const timeLine = /^  - 运动时间：((?:[01]\d|2[0-3]))时$/.exec(line);
+      if(timeLine){current.hour=timeLine[1];field=null;tagGroup="";continue;}
       const nested = tagGroup && /^    - (.*?)：([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?: (.*))?$/.exec(line);
       if (nested) {
         const name = tagGroup + " · " + unescapeText(nested[1]);
@@ -6206,7 +6408,7 @@ function parseVisible(visible, previous) {
   // Visible deletion wins over stale metadata. Match unchanged rows first so
   // deleting one of several sessions does not transfer its ID to another row.
   const used = new Set();
-  const same = (a, b) => typeof b.sig === "string" ? recordSignature(a) === b.sig : ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b));
+  const same = (a, b) => typeof b.sig === "string" ? recordSignature(a) === b.sig : ["project", "minutes", "content", "details"].every((key) => a[key] === b[key]) && JSON.stringify(options.extras(a)) === JSON.stringify(options.extras(b)) && (a.hour||"")===(b.hour||"");
   const assign = (record, index) => { if (index >= 0) { record.id = previous[index].id; used.add(index); } };
   for (const record of records) assign(record, previous.findIndex((old, i) => !used.has(i) && same(record, old)));
   for (const record of records.filter((row) => !row.id)) assign(record, previous.findIndex((old, i) => !used.has(i) && old.project === record.project && old.minutes === record.minutes));
@@ -6256,6 +6458,7 @@ function renderVisible(records) {
   const lines = ["### 运动记录", ""];
   for (const record of records) {
     lines.push(`- **${escapeText(record.project).replace(/\r?\n/g, " ")}** · ${record.minutes} 分钟`);
+    if(record.hour)lines.push("  - 运动时间："+record.hour+"时");
     for (const [key, label] of [["content", "文字备注"], ["details", "训练细节"]]) {
       if (!record[key]) continue;
       const content = record[key].split(/\r?\n/).map(escapeText);
@@ -6303,7 +6506,7 @@ function writeRecords(markdown, records) {
 function changeRecord(markdown, record, base, remove = false) {
   const records = readRecords(markdown);
   const index = records.findIndex((r) => r.id === record.id);
-  const fingerprint = (value) => JSON.stringify([value.id, value.project, value.minutes, value.content, value.details, options.extras(value)]);
+  const fingerprint = (value) => JSON.stringify([value.id, value.project, value.minutes, value.content, value.details, options.extras(value),value.hour||""]);
   if (base && (index < 0 || fingerprint(records[index]) !== fingerprint(base))) throw new Error("这条训练已被外部修改或删除，请刷新记录后核对；草稿已保留");
   if (!base && index >= 0) throw new Error("这条训练已存在，请刷新后核对");
   if (remove) records.splice(index, 1);
@@ -6577,6 +6780,7 @@ const fieldsUI = exerciseFields;
 const activity = exerciseActivity;
 const configFile = exerciseConfig;
 const generated = exerciseGeneratedFields;
+const hourPicker = recordHourPicker;
 
 function combinedRemark(record) {
   return [record.content, record.details].map((text) => String(text || "")).filter((text) => text.trim()).join("\n");
@@ -6629,6 +6833,7 @@ async function save(plugin, ui, day, date, remove = false, record = null) {
       id: day.base?.id || `exercise-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       project: String(draft.project || "").trim(), minutes: Number(draft.minutes),
       content: combinedRemark(draft).trim(), details: "",
+      ...(hourPicker.normalizeHour(draft.hour)?{hour:hourPicker.normalizeHour(draft.hour)}:{}),
       ...options.extras(draft),
     };
     model.validateRecord(next);
@@ -6673,6 +6878,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
   }
   if (day.loaded && (!fileMode || configured)) {
   const form = parent.createEl("form", { cls: `time-list-exercise-form${configured ? " time-list-exercise-form--configured" : ""}` });
+  const selectHour=hourPicker.create(form);
   const fields = [
     ["project", "运动项目", "text", "也可以输入自己的运动项目"],
     ["minutes", "训练时长", "number", "输入分钟数"],
@@ -6712,6 +6918,8 @@ function renderExercisePanel(parent, plugin, iconButton) {
     if (key !== "minutes" && key !== "content") label?.createSpan({ text: title });
     const input = label?.createEl(key === "minutes" ? "select" : type === "textarea" ? "textarea" : "input", { attr: { type, placeholder, "aria-label": title } });
     if (key === "minutes") {
+      const hour=selectHour(group,"运动时间","时间（选填）",value=>{if(value)day.draft.hour=value;else delete day.draft.hour;});
+      hour.setValue(day.draft.hour);hour.button.disabled=Boolean(day.saving);
       const current = String(day.draft.minutes || "");
       const values = ["", "15", "30", "45", "60", "90", "120"];
       if (current && !values.includes(current)) values.push(current);
@@ -6803,10 +7011,10 @@ function renderExercisePanel(parent, plugin, iconButton) {
   history.createSpan({ text: `${day.records.length} 次 · ${total} 分钟` });
   if (!day.records.length) parent.createDiv({ cls: "time-list-exercise-empty", text: "还没有训练记录，完成后记下今天的第一练。" });
   for (const record of day.records) {
-    const row = parent.createDiv({ cls: "time-list-exercise-record" });
+    const row = parent.createDiv({ cls: "time-list-exercise-record",attr:{"data-trajectory-target":"exercise:"+record.id} });
     const rowHead = row.createDiv({ cls: "time-list-exercise-record-heading" });
     rowHead.createEl("strong", { text: record.project, attr: { style: `color:${model.projectColor(record.project)}` } });
-    rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.minutes} 分钟` });
+    rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.hour?record.hour+"时 · ":""}${record.minutes} 分钟` });
     const remark = combinedRemark(record);
     if (remark) row.createEl("p", { text: remark });
     for (const text of model.detailLines(record)) row.createEl("p", { text });
