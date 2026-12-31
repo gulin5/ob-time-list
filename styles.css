@@ -1688,10 +1688,13 @@
 
 .is-mobile .time-list-input-modal .time-list-modal-actions {
   flex: 0 0 auto;
-  order: -1;
-  margin: 0 0 8px;
-  padding: 4px 0;
-  background: var(--modal-background, var(--background-primary));
+  justify-content: flex-end !important;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 4px 0 0;
+  background: transparent;
 }
 
 @media (max-width: 900px) {
@@ -2421,14 +2424,46 @@
 .is-mobile .time-list-input-modal :is(.time-list-modal-input, .time-list-modal-textarea) { box-sizing: border-box; font-size: 16px !important; }
 .is-mobile .time-list-input-modal .time-list-modal-textarea { min-height: 96px; }
 
-/* Use a single theme-aware surface for mobile input modals, including the title bar. */
-.is-mobile .modal.time-list-input-modal {
-  background: var(--background-primary) !important;
-}
-.is-mobile .modal.time-list-input-modal :is(.modal-header, .modal-title, .modal-content, .time-list-modal-actions) {
-  background: transparent !important;
-  box-shadow: none !important;
-}
+/* Keep the theme's translucent modal surface, with a quiet sage title strip. */
 .is-mobile .modal.time-list-input-modal .modal-header {
+  background: color-mix(in srgb, var(--background-primary) 75%, #91ae9b 25%) !important;
   border-bottom-color: transparent !important;
 }
+.is-mobile .modal.time-list-input-modal .modal-title { background: transparent !important; }
+.is-mobile .time-list-input-modal-container,
+.is-mobile .time-list-input-modal-container .modal-bg,
+.is-mobile .modal.time-list-input-modal,
+.is-mobile .modal.time-list-input-modal * {
+  animation: none !important; transition: none !important;
+}
+.is-mobile .time-list-input-modal-closing {
+  visibility: hidden !important; opacity: 0 !important; pointer-events: none !important;
+}
+/* Draw the cross synchronously rather than relying on the animated mobile icon. */
+.is-mobile .modal.time-list-input-modal .modal-close-button {
+  position: absolute !important; top: 8px !important; right: 10px !important;
+  width: 36px !important; height: 36px !important; min-width: 36px !important;
+  display: block !important; padding: 0 !important; border: 0 !important;
+  border-radius: 50% !important; background: transparent !important;
+  color: var(--text-muted) !important; box-shadow: none !important; opacity: 1 !important;
+}
+.is-mobile .modal.time-list-input-modal .modal-close-button > * { display: none !important; }
+.is-mobile .modal.time-list-input-modal .modal-close-button::before,
+.is-mobile .modal.time-list-input-modal .modal-close-button::after {
+  all: initial; content: "" !important; position: absolute !important;
+  left: 50% !important; top: 50% !important; width: 16px !important; height: 1.7px !important;
+  background: var(--text-muted) !important; background-image: none !important;
+  mask: none !important; -webkit-mask: none !important; display: block !important;
+  border-radius: 2px !important; opacity: 1 !important;
+}
+.is-mobile .modal.time-list-input-modal .modal-close-button::before { transform: translate(-50%, -50%) rotate(45deg) !important; }
+.is-mobile .modal.time-list-input-modal .modal-close-button::after { transform: translate(-50%, -50%) rotate(-45deg) !important; }
+.is-mobile .modal.time-list-input-modal .modal-close-button:active { background: color-mix(in srgb, #91ae9b 20%, transparent) !important; }
+
+/* Mobile plugin UI should react instantly, not animate between states. */
+.is-mobile .time-list-root, .is-mobile .time-list-root * {
+  animation: none !important; transition: none !important; scroll-behavior: auto !important;
+}
+
+/* Saving a diary must not physically shrink the button or shift its textarea. */
+.is-mobile .time-list-root .time-list-diary-heading > button.time-list-diary-action:active { transform: none !important; }

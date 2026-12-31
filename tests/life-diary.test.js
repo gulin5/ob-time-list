@@ -13,7 +13,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
-module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
+module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, hideMobileInputModal, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -907,8 +907,10 @@ test("所有输入弹窗共用的视觉窗口监听随手机键盘变化并清�
  const modal={style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)},classList:{add:key=>classes.add(key),remove:key=>classes.delete(key)}};
  const field={classList:{contains:()=>false}},footer={classList:{contains:key=>key==="time-list-modal-actions"}};
  const doc={defaultView:win,body:{classList:{contains:key=>key==="is-mobile"}}};
- const content={ownerDocument:doc,children:[field,footer],closest:()=>modal,createDiv:()=>({appendChild(){}}),insertBefore(){},contains:()=>false};
+ const inserted=[];
+ const content={ownerDocument:doc,children:[field,footer],closest:()=>modal,createDiv:()=>({appendChild(){}}),insertBefore(child){inserted.push(child);},contains:()=>false};
  const cleanup=h.setupInputModalLayout(content,{focus:opts=>focusedWith=opts});
+ assert.equal(inserted.length,1);assert.notEqual(inserted[0],footer);
  assert.equal(props.get("--time-list-visible-height"),"850px");
  assert.equal(props.get("--time-list-keyboard-safe-height"),"442px");
  assert.equal(focusedWith.preventScroll,true);assert.ok(classes.has("time-list-input-modal"));
@@ -992,4 +994,48 @@ test("选择小时不会在触屏强制焦点，键盘操作保留焦点但不�
   assert.deepEqual(selected, ["12"]); assert.deepEqual(focused, []);
   option.events.click({ detail: 0 });
   assert.deepEqual(focused, [{ preventScroll: true }]);
+});
+
+test("手机关闭输入弹窗时立即隐藏弹窗和遮罩，不等待键盘动画",()=>{
+ const classes=new Set(),outer=new Set();
+ const classList=s=>({add:k=>s.add(k),contains:k=>s.has(k)});
+ const container={classList:classList(outer)};
+ const modal={classList:classList(classes),closest:s=>s===".modal-container"?container:null};
+ const content={ownerDocument:{body:{classList:{contains:s=>s==="is-mobile"}}},closest:()=>modal};
+ h.hideMobileInputModal(content);
+ assert.ok(classes.has("time-list-input-modal-closing"));assert.ok(outer.has("time-list-input-modal-closing"));
+});
+
+test("日记保存与后台刷新保持原输入框、继续编辑不丢字，并能读取外部修改", async () => {
+  const {plugin:p,getContent,setContent}=setup();
+  const date=p.diaryDate,key=p.diaryDraftKey(date);
+  await p.loadDiaryDraft(date,key);
+  const root=new Element();
+  root.contains=child=>Boolean(root.find(el=>el===child));
+  p.view={contentEl:root};p.state={};p.reloadFileState=async()=>{};p.render=Plugin.prototype.render.bind(p);
+  p.render();
+  const editor=root.find(el=>el.tag==="textarea"),save=root.find(el=>el.options.text==="保存日记");
+  editor.scrollTop=75;
+  editor.value="第一次保存";editor.events.input();
+  const process=p.app.vault.process;let started,release;
+  const gate=new Promise(r=>release=r),entered=new Promise(r=>started=r);
+  p.app.vault.process=async(file,update)=>{started();await gate;return process(file,update);};
+  const saving=save.events.click();await entered;
+  assert.equal(editor.disabled,false);
+  editor.value+="，继续输入";editor.events.input();
+  release();await saving;
+  assert.equal(root.find(el=>el.tag==="textarea"),editor);
+  assert.equal(editor.scrollTop,75);
+  assert.equal(h.parseDiaryRecordBlock(getContent(),date),"第一次保存");
+  assert.equal(p.diaryDrafts.get(key).dirty,true);
+  p.app.vault.process=process;
+  await save.events.click();
+  await p.refreshToday(true);
+  assert.equal(root.find(el=>el.tag==="textarea"),editor);
+  assert.equal(h.parseDiaryRecordBlock(getContent(),date),"第一次保存，继续输入");
+  assert.equal(p.diaryDrafts.get(key).dirty,false);
+  setContent(h.replaceDiaryRecordBlock(getContent(),"外部更新",date));
+  await p.refreshToday(true);
+  assert.equal(root.find(el=>el.tag==="textarea"),editor);
+  assert.equal(editor.value,"外部更新");
 });

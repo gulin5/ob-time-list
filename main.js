@@ -185,7 +185,19 @@ class TimeListSettingTab extends PluginSettingTab {
   }
 }
 
-class TaskTextModal extends Modal {
+// Hide our mobile dialogs before Obsidian starts dismissing the keyboard.
+function hideMobileInputModal(contentEl) {
+  if (!contentEl?.ownerDocument?.body?.classList.contains("is-mobile")) return;
+  const modal = contentEl.closest(".modal");
+  modal?.classList.add("time-list-input-modal-closing");
+  modal?.closest?.(".modal-container")?.classList.add("time-list-input-modal-closing");
+}
+
+class InputModal extends Modal {
+  close() { hideMobileInputModal(this.contentEl); return super.close(); }
+}
+
+class TaskTextModal extends InputModal {
   constructor(app, title, placeholder, onSubmit, initialText = "", actionsAtTop = false) {
     super(app);
     this.titleText = title;
@@ -224,7 +236,9 @@ class TaskTextModal extends Modal {
     });
 
     this.cleanupInputLayout = setupInputModalLayout(contentEl, textarea);
-    if(this.actionsAtTop){footer.addClass("time-list-modal-actions-top");contentEl.insertBefore(footer,contentEl.firstChild);}
+    if (this.actionsAtTop && !contentEl.ownerDocument?.body?.classList.contains("is-mobile")) {
+      footer.addClass("time-list-modal-actions-top");contentEl.insertBefore(footer,contentEl.firstChild);
+    }
   }
 
   onClose() {
@@ -234,7 +248,7 @@ class TaskTextModal extends Modal {
   }
 }
 
-class AppendTimeModal extends Modal {
+class AppendTimeModal extends InputModal {
   constructor(app, task, onSubmit) {
     super(app);
     this.task = task;
@@ -280,7 +294,7 @@ class AppendTimeModal extends Modal {
   }
 }
 
-class FinishTaskModal extends Modal {
+class FinishTaskModal extends InputModal {
   constructor(app, task, onSubmit) {
     super(app);
     this.task = task;
@@ -331,17 +345,25 @@ function setupInputModalLayout(contentEl, initialInput) {
   const viewport = win.visualViewport;
   const mobile = doc.body?.classList.contains("is-mobile");
   const initialHeight = Math.max(viewport?.height || 0, win.innerHeight);
+  modal?.classList.remove("time-list-input-modal-closing");
   modal?.classList.add("time-list-input-modal");
+  const container = modal?.closest?.(".modal-container");
+  const closeButton = modal?.querySelector?.(".modal-close-button");
+  const hideOnCloseClick = () => hideMobileInputModal(contentEl);
+  const keepInputFocus = (event) => {
+    if (event.pointerType === "touch" && event.target?.closest?.("button, .modal-close-button")) event.preventDefault();
+  };
+  if (mobile) {
+    container?.classList.remove("time-list-input-modal-closing");
+    container?.classList.add("time-list-input-modal-container");
+    closeButton?.addEventListener("click", hideOnCloseClick, true);
+    modal?.addEventListener?.("pointerdown", keepInputFocus, true);
+  }
   const fields = Array.from(contentEl.children).filter((child) => !child.classList.contains("time-list-modal-actions"));
   const body = contentEl.createDiv({ cls: "time-list-modal-body" });
   contentEl.insertBefore(body, contentEl.firstChild);
   fields.forEach((field) => body.appendChild(field));
-  // iOS Obsidian can overlay the keyboard without resizing visualViewport.
-  // Keep mobile actions above the scrollable inputs regardless of that report.
-  if (mobile) {
-    const actions = Array.from(contentEl.children).find(child => child.classList.contains("time-list-modal-actions"));
-    if (actions) contentEl.insertBefore(actions, body);
-  }
+  // The footer stays beneath the scrollable body, inside the keyboard-safe region.
   const update = () => {
     const height=Math.min(viewport?.height||win.innerHeight,win.innerHeight);
     const width=Math.min(viewport?.width||win.innerWidth,win.innerWidth);
@@ -364,6 +386,8 @@ function setupInputModalLayout(contentEl, initialInput) {
     viewport?.removeEventListener("resize", update);
     viewport?.removeEventListener("scroll", update);
     win.removeEventListener("resize", update);
+    closeButton?.removeEventListener("click", hideOnCloseClick, true);
+    modal?.removeEventListener?.("pointerdown", keepInputFocus, true);
     if (contentEl.contains(doc.activeElement)) doc.activeElement.blur();
     modal?.classList.remove("time-list-input-modal");
     for(const name of ["height","width","top","left"])modal?.style.removeProperty("--time-list-visible-"+name);
@@ -481,7 +505,26 @@ class DailyTimeListPlugin extends Plugin {
     return next;
   }
 
-  async reloadFileState() {
+  invalidateDailyNoteCache(path) {
+    this.dailyNoteCacheEpoch = (this.dailyNoteCacheEpoch || 0) + 1;
+    if (path) this.dailyNoteContentCache?.delete(path);
+    else this.dailyNoteContentCache?.clear();
+  }
+
+  async readDailyNoteForSnapshot(file, reuseCache) {
+    const cache = this.dailyNoteContentCache ||= new Map();
+    const signature = Number.isFinite(file.stat?.mtime) && Number.isFinite(file.stat?.size) ? file.stat.mtime + ":" + file.stat.size : null;
+    const previous = cache.get(file.path);
+    if (reuseCache && signature !== null && previous?.signature === signature) return previous.content;
+    const epoch = this.dailyNoteCacheEpoch || 0;
+    const content = await this.app.vault.read(file);
+    // Never cache a read invalidated while the file was being read. Only reuse stable file stats.
+    if (signature !== null && epoch === (this.dailyNoteCacheEpoch || 0)) cache.set(file.path, { signature, content });
+    else cache.delete(file.path);
+    return content;
+  }
+
+  async reloadFileState(reuseCache = false) {
     await this.loadLifeCheckinOptions();
     await this.loadExerciseConfig();
     await this.loadExpenseConfig();
@@ -502,7 +545,7 @@ class DailyTimeListPlugin extends Plugin {
         if (!date) continue;
         if (dateFiles.has(date)) throw new Error(`${date} 对应多个日记文件：${dateFiles.get(date)}、${file.path}。请保留一个对应日期的文件。`);
         dateFiles.set(date, file.path);
-        const content = await this.app.vault.read(file);
+        const content = await this.readDailyNoteForSnapshot(file, reuseCache);
         if (content.includes("daily-life-log:expenses:") || content.includes("[!time-list-expenses] 消费记录")) {
           try { const expense = expenseModel.read(content); if (expense.exists) expenseSnapshots.set(date, expense); }
           catch (error) { expenseSnapshots.set(date, { records: [], error: error.message, exists: false }); }
@@ -526,6 +569,9 @@ class DailyTimeListPlugin extends Plugin {
         dismissedHabitTasks[date] = runtime.dismissedHabitTasks;
         if (runtime.activePomodoro) activeSessions.push({ ...runtime.activePomodoro, date });
       }
+      // Prune deleted or moved notes; only immutable note text is cached, never writable state.
+      const livePaths = new Set(dateFiles.values());
+      for (const path of this.dailyNoteContentCache?.keys() || []) if (!livePaths.has(path)) this.dailyNoteContentCache.delete(path);
       // Publish a complete snapshot, so deleted notes/blocks disappear from every view.
       this.state = {
         ...clone(DEFAULT_STATE), tasks: dedupeTasks(tasks), lifeRecords, dismissedHabitTasks,
@@ -541,6 +587,7 @@ class DailyTimeListPlugin extends Plugin {
       this.exerciseSnapshots = exerciseSnapshots;
       exercisePanel.syncFromFiles(this, exerciseSnapshots);
     } catch (error) {
+      this.invalidateDailyNoteCache();
       this.state = clone(DEFAULT_STATE);
       this.calendarNoteCache = new Map();
       this.calendarLoadedDates = new Set();
@@ -691,6 +738,7 @@ class DailyTimeListPlugin extends Plugin {
           const file = matches[0] || await this.ensureDailyNoteFile(date);
           if (!file) throw new Error("无法创建固定支出日记");
           const records = scheduled.map((rule) => ({ id: expenseModel.recurringId(rule.id, date), cents: rule.cents, category: rule.category, note: rule.note }));
+          this.invalidateDailyNoteCache(file.path);
           await this.app.vault.process(file, (content) => { const next = expenseModel.ensureRecurring(content, records); return next === content ? content : normalizeRecordCalloutSpacing(next); });
           processed = true;
           for (const rule of scheduled) {
@@ -707,7 +755,7 @@ class DailyTimeListPlugin extends Plugin {
           catch (error) { this.expenseGenerationError = "固定支出已写入日记，但进度保存失败：" + error.message; }
         }
         if (processed) {
-          try { await this.reloadFileState(); }
+          try { await this.reloadFileState(true); }
           catch (error) { this.expenseGenerationError = "固定支出读取失败：" + error.message; }
         }
         if (processed || this.expenseGenerationError) this.render();
@@ -731,11 +779,12 @@ class DailyTimeListPlugin extends Plugin {
       if (matching.length > 1) throw new Error(`${date} 对应多个日记文件，请先核对文件。`);
       const file = create ? await this.ensureDailyNoteFile(date) : this.findDailyNoteFile(date);
       if (!file) throw new Error("日记文件不存在，请检查日记文件夹或刷新列表。");
+      this.invalidateDailyNoteCache(file.path);
       await this.app.vault.process(file, (content) => normalizeRecordCalloutSpacing(update(content)));
       // The disk write is complete; the input modal need not wait for all history to reload.
       try { onWritten?.(); } catch (error) { console.warn("Task write completed but UI confirmation failed", error); }
       try {
-        await this.reloadFileState();
+        await this.reloadFileState(true);
       } catch (error) {
         notice(`文件已写入，但重新读取失败：${error.message}`);
       }
@@ -814,6 +863,8 @@ class DailyTimeListPlugin extends Plugin {
   handleVaultChange(file, oldPath = "") {
     if (!file) return;
     const isFolder = file.extension === undefined;
+    if (isFolder) this.invalidateDailyNoteCache();
+    else { this.invalidateDailyNoteCache(file.path); if (oldPath) this.invalidateDailyNoteCache(oldPath); }
     const checkinPath = normalizeFileInput(this.settings.lifeCheckinFile);
     const isCheckinFile = checkinPath && [file.path, oldPath].includes(checkinPath);
     const configPath = normalizeFileInput(this.settings.exerciseConfigFile);
@@ -822,7 +873,7 @@ class DailyTimeListPlugin extends Plugin {
     const isExpenseConfig = expensePath && [file.path, oldPath].includes(expensePath);
     if (!isFolder && !isCheckinFile && !isConfigFile && !isExpenseConfig && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
     for (const [key, draft] of this.diaryDrafts || []) {
-      if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving) this.diaryDrafts.delete(key);
+      if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving && !this.isVisibleDiaryDraft(key, draft)) this.diaryDrafts.delete(key);
     }
     if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
     this.fileRefreshHandle = window.setTimeout(() => {
@@ -851,6 +902,11 @@ class DailyTimeListPlugin extends Plugin {
       for (const [el, top] of scrollPositions) if (el.isConnected !== false && el.scrollTop !== top) el.scrollTop = top;
     };
     this.renderedScrollPage = { root, page };
+    if (this.currentTab === "diary" && this.diaryView?.context === this.diaryViewContext(this.diaryDate) && root.contains?.(this.diaryView.section) && this.diaryView.sync()) {
+      restoreScroll();
+      return;
+    }
+    this.diaryView = null;
     if (this.currentTab === "records" && this.recordsTab === "expenses" && this.expenseUI?.folder === this.settings.dailyFolder && this.expenseView?.context === this.mealViewContext(this.expenseUI?.date || todayKey()) && root.contains?.(this.expenseView.section)) {
       this.expenseView.sync();
       restoreScroll();
@@ -1215,6 +1271,14 @@ class DailyTimeListPlugin extends Plugin {
     return `${this.settings.dailyFolder}/${date}`;
   }
 
+  diaryViewContext(date) {
+    return JSON.stringify([this.diaryDraftKey(date), todayKey(), this.settings.habitFile, this.fileReadError, this.state?.activePomodoro?.taskId, this.state?.activePomodoro?.startedAt]);
+  }
+
+  isVisibleDiaryDraft(key, draft) {
+    return this.currentTab === "diary" && this.diaryDate && this.diaryDraftKey(this.diaryDate) === key && this.diaryView?.key === key && this.diaryView.draft === draft && this.view?.contentEl?.contains?.(this.diaryView.section);
+  }
+
   renderDiary(wrapper) {
     const date = this.diaryDate;
     const section = wrapper.createDiv({ cls: "time-list-section time-list-diary-section" });
@@ -1255,7 +1319,7 @@ class DailyTimeListPlugin extends Plugin {
       attr: { "aria-label": `${date} 日记内容`, placeholder: "记录今天发生的事、感受与想法…" },
     });
     editor.value = draft.text;
-    editor.disabled = Boolean(draft.saving);
+    editor.disabled = false;
     const status = card.createDiv({ cls: "time-list-life-hint time-list-diary-error", text: draft.message || "" });
     editor.addEventListener("input", () => {
       draft.text = editor.value;
@@ -1264,21 +1328,24 @@ class DailyTimeListPlugin extends Plugin {
       status.setText("");
     });
     save.disabled = Boolean(draft.saving);
+    // Touching save must not blur the textarea while the software keyboard is open.
+    save.addEventListener("pointerdown", event => { if (event.pointerType === "touch" && !save.disabled) event.preventDefault(); });
     save.addEventListener("click", async () => {
       if (draft.saving) return;
+      const textToSave = draft.text;
+      const base = draft.base;
       draft.saving = true;
       save.disabled = true;
-      editor.disabled = true;
       try {
         await this.mutateDailyNote(date, (current) => {
           const currentDiary = parseDiaryRecordBlock(current, date);
-          if (currentDiary !== draft.base && currentDiary !== draft.text) {
+          if (currentDiary !== base && currentDiary !== textToSave) {
             throw new Error("日记块已有其他修改，草稿已保留。请打开日记文件核对并合并内容。");
           }
-          return replaceDiaryRecordBlock(current, draft.text, date);
+          return replaceDiaryRecordBlock(current, textToSave, date);
         }, true);
-        draft.base = draft.text;
-        draft.dirty = false;
+        draft.base = textToSave;
+        draft.dirty = draft.text !== textToSave;
         draft.message = "";
         status.setText("");
         this.notifyRecord("日记已保存");
@@ -1289,11 +1356,19 @@ class DailyTimeListPlugin extends Plugin {
       } finally {
         draft.saving = false;
         save.disabled = false;
-        editor.disabled = false;
         if (this.currentTab === "diary" && this.diaryDraftKey(this.diaryDate) === key) this.render();
       }
     });
-
+    // Reuse the exact textarea across normal saves and file refreshes.
+    const happinessSignature = () => JSON.stringify([draft.happiness, draft.happinessError, draft.happinessSaving || false]);
+    const initialHappiness = happinessSignature();
+    this.diaryView = { section, key, draft, context: this.diaryViewContext(date), sync: () => {
+      if (this.diaryDrafts.get(key) !== draft || draft.loading || draft.error || happinessSignature() !== initialHappiness) return false;
+      if (editor.value !== draft.text) editor.value = draft.text;
+      save.disabled = Boolean(draft.saving);
+      status.setText(draft.message || "");
+      return true;
+    } };
   }
 
   renderDiaryHappiness(parent,heading,date,key,draft) {
@@ -1340,16 +1415,23 @@ class DailyTimeListPlugin extends Plugin {
     finally{draft.happinessSaving=false;if(this.currentTab==="diary"&&this.diaryDraftKey(this.diaryDate)===key)this.render();}
   }
 
-  async loadDiaryDraft(date, key) {
+  async loadDiaryDraft(date, key, existing = null) {
+    if (existing && (existing.dirty || existing.saving || existing.loading || existing.happinessSaving)) return;
+    const previousBase = existing?.base;
+    const previousHappiness = JSON.stringify(existing?.happiness);
+    const canUpdateExisting = () => this.diaryDrafts.get(key) === existing && !existing.dirty && !existing.saving && !existing.happinessSaving && existing.base === previousBase && JSON.stringify(existing.happiness) === previousHappiness;
     try {
       const file = this.findDailyNoteFile(date);
       const markdown = file ? await this.app.vault.read(file) : "";
       const text = parseDiaryRecordBlock(markdown,date);
       let happiness=[],happinessError="";
       try{happiness=parseHappinessRecordBlock(markdown,date);}catch(error){happinessError=error.message;}
-      this.diaryDrafts.set(key, { text, base: text, dirty: false, happiness, happinessError });
+      const next = { text, base: text, dirty: false, happiness, happinessError };
+      if (existing) { if (canUpdateExisting()) Object.assign(existing, next, { error: "" }); }
+      else this.diaryDrafts.set(key, next);
     } catch (error) {
-      this.diaryDrafts.set(key, { error: error.message });
+      if (existing) { if (canUpdateExisting()) existing.error = error.message; }
+      else this.diaryDrafts.set(key, { error: error.message });
     }
     if (this.currentTab === "diary" && this.diaryDraftKey(this.diaryDate) === key) this.render();
   }
@@ -3009,9 +3091,10 @@ class DailyTimeListPlugin extends Plugin {
 
   async refreshToday(silent = false) {
     try {
-      await this.queueFileOperation(() => this.reloadFileState());
+      await this.queueFileOperation(() => this.reloadFileState(silent));
       for (const [key, draft] of this.diaryDrafts || []) {
-        if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving) this.diaryDrafts.delete(key);
+        if (this.isVisibleDiaryDraft(key, draft)) { await this.loadDiaryDraft(this.diaryDate, key, draft); }
+        else if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving) this.diaryDrafts.delete(key);
       }
       this.render();
       if (!silent || this.expenseConfigNeedsGeneration) await this.generateRecurringExpenses();

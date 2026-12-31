@@ -620,3 +620,24 @@ test("新建任务校验或写入失败时不提前关闭输入弹窗", async ()
   assert.equal(confirmed, 0);
   assert.ok(!h.parseDailyNoteTasks(env.files.get(dailyPath), date).some(item => item.title === "失败的任务"));
 });
+
+test("连续保存仅重读改变的日记，同时手动刷新及外部事件仍能发现同尺寸修改", async () => {
+  const yesterday = h.shiftDateKey(date,-1), oldPath = "Daily/"+yesterday+".md";
+  const env = setup({ [dailyPath]: taskNote([task()]), [oldPath]: "# "+yesterday+"\n" });
+  const p=env.plugin;
+  const getFiles=p.app.vault.getMarkdownFiles, read=p.app.vault.read;
+  const reads=[];
+  p.app.vault.getMarkdownFiles=()=>getFiles().map(f=>({...f,stat:{mtime:1,size:env.files.get(f.path).length}}));
+  p.app.vault.read=async f=>{reads.push(f.path);return read(f);};
+  await ready(env); reads.length=0;
+  assert.equal(await p.addTasks("新增学习",date),true);
+  assert.ok(reads.includes(dailyPath)); assert.ok(!reads.includes(oldPath));
+  reads.length=0;
+  await p.refreshToday(true);
+  assert.ok(!reads.includes(oldPath)); assert.ok(!reads.includes(dailyPath));
+  env.files.set(oldPath, "! "+yesterday+"\n");
+  p.handleVaultChange(env.asFile(oldPath));
+  await new Promise(r=>setTimeout(r,200)); await p.fileOperationQueue;
+  assert.ok(reads.includes(oldPath));
+  reads.length=0; await p.refreshToday(false); assert.ok(reads.includes(oldPath)); assert.ok(reads.includes(dailyPath));
+});
