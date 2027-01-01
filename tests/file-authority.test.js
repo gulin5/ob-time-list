@@ -704,7 +704,7 @@ test("编辑已保存的运动后，文件写入成功即同步列表、总结�
 test("适用内容字段只为对应训练显示，旧指标在编辑后仍保留且总结即时更新", async()=>{
  const ex=require("../features/records/exercise-model");
  const configPath="Daily/daily exercise.md";
- const config=["## 常用运动","- 日常","## 日常","- 内容：走路、跑步、爬楼梯、爬坡","- 字段：距离 | 数值 | 米 | 按内容 | 名称+数值 | 走路、跑步、爬坡","- 字段：楼层 | 计数 | 层 | 按内容 | 仅数值 | 爬楼梯","- 字段：爬升 | 数值 | 米 | 按内容 | | 爬坡"].join("\n");
+ const config=["## 常用运动","- 日常","## 日常","- 内容：走路、跑步、爬楼梯、爬坡","","| 名称 | 类型 | 单位 | 范围 | 显示方式 | 适用内容 |","| --- | --- | --- | --- | --- | --- |","| 距离 | 数值 | 米 | 按内容 | 名称+数值 | 走路、跑步、爬坡 |","| 楼层 | 计数 | 层 | 按内容 | 仅数值 | 爬楼梯 |","| 爬升 | 数值 | 米 | 按内容 | | 爬坡 |"].join("\n");
  const old={id:"stairs-old",project:"日常",minutes:10,content:"",details:"",tags:["爬楼梯"],measurements:[{name:"爬楼梯 · 距离",value:84,unit:"米"}]};
  const env=await ready(setup({[dailyPath]:ex.writeRecords("# 日记\n",[old]),[configPath]:config},{storageVersion:2,settings:{dailyFolder:"Daily",exerciseConfigFile:configPath}})),p=env.plugin;
  class Element{

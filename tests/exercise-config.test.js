@@ -125,3 +125,52 @@ test("多选日常训练只显示适用字段，取消内容清除专属值，�
   fields.reconcileDraft(day,c);
   assert.equal(day.draft.measurements.some(m=>["爬楼梯 · 距离","心率"].includes(m.name)),false);
 });
+
+function fieldsAsTable(markdown) {
+  const lines=[];
+  let table=false;
+  for (const line of markdown.split("\n")){
+    if (!line.startsWith("- 字段：")) {table=false;lines.push(line);continue;}
+    if (!table) lines.push("", "| 名称 | 类型 | 单位 | 范围 | 显示方式 | 适用内容 |", "| --- | --- | --- | --- | --- | --- |");
+    table=true;
+    const cells=line.slice("- 字段：".length).split("|").map(s=>s.trim());
+    while(cells.length<6)cells.push("");
+    lines.push("| "+cells.join(" | ")+" |");
+  }
+  return lines.join("\n");
+}
+
+test("运动字段表格与旧字段行等价，空白行可用于添加下一项，短表和混合配置也可使用",()=>{
+ const table=fieldsAsTable(dailyConfig);
+ assert.deepEqual(config.parse(table),config.parse(dailyConfig));
+ assert.deepEqual(config.parse(table+"\n| | | | | | |"),config.parse(dailyConfig));
+ const short=input.replace("- 字段：回合 | 计数 | 回合 | 按内容","| 名称 | 类型 | 单位 | 范围 |\n| --- | :--- | ---: | --- |\n| 回合 | 计数 | 回合 | 按内容 |");
+ assert.deepEqual(config.parse(short),config.parse(input));
+ const mixed=table+"\n\n"+input;
+ assert.deepEqual(config.parse(mixed).presets.击剑,config.parse(input).presets.击剑);
+ const fenced=table+"\n\n"+String.fromCharCode(96).repeat(3)+"md\n| 无效示例 |\n"+String.fromCharCode(96).repeat(3);
+ assert.deepEqual(config.parse(fenced),config.parse(table));
+ const empty="## 常用运动\n- 新运动\n## 新运动\n- 内容：\n\n| 名称 | 类型 | 单位 | 范围 | 显示方式 | 适用内容 |\n| --- | --- | --- | --- | --- | --- |\n| | | | | | |";
+ assert.deepEqual(config.parse(empty).presets.新运动.fields,[]);
+ assert.throws(()=>config.parse(table.replace("| 名称 | 类型 |","| 字段 | 类型 |")),/表头/);
+ assert.throws(()=>config.parse(table.replace("| --- | --- | --- | --- | --- | --- |","")),/分隔行/);
+ assert.throws(()=>config.parse(table.replace("仅数值 | 爬楼梯 |","仅数值 |")),/必须填写 6 列/);
+ assert.throws(()=>config.parse(table.replace("仅数值 | 爬楼梯 |","仅数值 | 未知 |")),/未定义的适用内容/);
+ assert.throws(()=>config.parse(table+"\n| 楼层 | 计数 | 层 | 按内容 | 仅数值 | 爬楼梯 |"),/字段重复/);
+});
+
+test("编辑新运动时直接准备空白表格，打开已有配置不改动原文",async()=>{
+ let markdown="## 常用运动\r\n- 日常\r\n";
+ const file={path:"Daily/daily exercise.md"};
+ let location;
+ const plugin={settings:{exerciseConfigFile:file.path},app:{vault:{
+  getAbstractFileByPath:()=>file,
+  read:async()=>markdown,
+  process:async(_,update)=>{markdown=update(markdown);}
+ },workspace:{getLeaf:()=>({openFile:async f=>assert.equal(f,file),view:{editor:{setCursor:p=>{location=p;},scrollIntoView(){}}}})}}};
+ await config.openAt(plugin,"日常","内容");
+ assert.match(markdown,/## 日常\r\n- 内容：\r\n\r\n\| 名称 \| 类型/);
+ assert.deepEqual(config.parse(markdown).presets.日常.fields,[]);
+ assert.equal(markdown.split("\r\n")[location.line],"- 内容：");
+ const before=markdown;await config.openAt(plugin,"日常","内容");assert.equal(markdown,before);
+});
