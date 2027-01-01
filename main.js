@@ -1927,13 +1927,24 @@ class DailyTimeListPlugin extends Plugin {
       button.disabled = day.future;
       button.addEventListener("click", () => this.selectLifeDate(day.date, true));
     }
-    const rows = [
-      { label: "运动", count: summary.exerciseDays },
-      { label: "泡脚", count: summary.footBathDays },
-      { label: "早起", count: summary.earlyWakeDays },
-      { label: "熬夜", count: summary.lateSleepDays, warning: true },
-      ...normalizeDailyCheckins([...this.getLifeCheckinOptions(), ...Object.keys(summary.checkinCounts)]).map((label) => ({ label, count: summary.checkinCounts[label] || 0 })),
-    ];
+    // The current-month checklist must follow the same configured options as
+    // the daily check-in panel, rather than showing retired built-in habits.
+    // Historical months still show actual recorded legacy counts.
+    const currentMonth = this.lifeMonth === monthKey(today);
+    const configured = normalizeDailyCheckins(this.getLifeCheckinOptions());
+    const history = currentMonth ? [] : Object.keys(summary.checkinCounts);
+    const rows = normalizeDailyCheckins([...configured, ...history])
+      .map(label => ({ label, count: summary.checkinCounts[label] || 0 }));
+    if (!currentMonth) {
+      const shown = new Set(rows.map(row=>row.label));
+      const legacy = [
+        { label:"运动", count:summary.exerciseDays },
+        { label:"泡脚", count:summary.footBathDays },
+        { label:"早起", count:summary.earlyWakeDays },
+        { label:"熬夜", count:summary.lateSleepDays, warning:true },
+      ];
+      for(const row of legacy)if(row.count>0&&!shown.has(row.label))rows.push(row);
+    }
     const ranking = panel.createDiv({ cls: "time-list-life-bar-chart" });
     ranking.createEl("strong", { text: "打卡天数" });
     const maximum = Math.max(1, ...rows.map((row) => row.count));

@@ -1094,3 +1094,25 @@ test("分享用总结每餐营养标签与均衡同一行，具体食物和营�
  assert.equal(root.find(el=>el.tag==="details"||el.tag==="select"||el.tag==="input"),undefined);
  assert.equal(root.find(el=>String(el.options.text||"").includes("不代表实际摄入")),undefined);
 });
+
+test("当前月打卡天数仅显示配置文件四项，旧项目保留在历史月份",()=>{
+ const p=new Plugin(),today=h.todayKey(),month=today.slice(0,7),previousMonth=h.shiftDateKey(month+"-01",-1).slice(0,7),oldDate=previousMonth+"-15";
+ p.settings={dailyFolder:"Daily",lifeCheckinFile:"Daily/daily action.md",dailyCheckins:["旧配置"]};
+ p.lifeCheckinSourcePath="Daily/daily action.md";
+ p.fileDailyCheckins=["写日记","防晒","泡沫滚轴","午睡"];
+ p.state={lifeRecords:{
+  [today]:h.normalizeLifeRecord({checkins:["写日记","历史旧项目"],footBath:true,exercised:true,earlyRise:true}),
+  [oldDate]:h.normalizeLifeRecord({checkins:["历史旧项目"],footBath:true,exercised:true,earlyRise:true}),
+ }};
+ p.lifeDrafts=new Map();p.lifeMonth=month;
+ const render=()=>{const root=new Element();p.renderLifeOverview(root,today);return root;};
+ const labels=root=>root.find(el=>el.options.cls==="time-list-life-bar-chart").children.filter(el=>el.options.cls?.startsWith("time-list-life-chart-bar-row")).map(el=>el.find(el=>el.options.cls==="time-list-life-chart-bar-label").options.text);
+ const current=render();
+ assert.deepEqual(labels(current),["写日记","防晒","泡沫滚轴","午睡"]);
+ assert.ok(current.find(el=>el.options.attr?.["aria-label"]==="写日记 1 天"));
+ assert.ok(current.find(el=>el.options.attr?.["aria-label"]==="防晒 0 天"));
+ p.lifeMonth=previousMonth;
+ assert.deepEqual(labels(render()),["写日记","防晒","泡沫滚轴","午睡","历史旧项目","运动","泡脚","早起"]);
+ assert.ok(p.getLifeRecord(today).checkins.includes("历史旧项目"));
+ assert.equal(p.getLifeRecord(oldDate).footBath,true);
+});
