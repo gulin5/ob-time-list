@@ -2649,7 +2649,7 @@ class DailyTimeListPlugin extends Plugin {
     ring(diet,data.sources.map(row=>({...row,label:lifeMealSourceText(row.label)})),data.meals,data.meals+" 餐","已记录",row=>row.value+" 餐");
     if(foods.length){
       const categoryHead=diet.createDiv({cls:"time-list-food-category-heading"});
-      categoryHead.createSpan({cls:"time-list-record-analysis-subtitle time-list-food-category-title",text:"食物类别 · 频次占比"});
+      categoryHead.createSpan({cls:"time-list-record-analysis-subtitle time-list-food-category-title",text:"频次占比"});
       renderQualityFace(categoryHead);
       const shares=foodClassification.categoryShares(foods);
       const list=diet.createDiv({cls:"time-list-food-category-list",attr:{title:"按已识别食物类别出现次数占比计算，不代表食物重量或营养摄入量"}});
