@@ -34,10 +34,11 @@ function parse(markdown) {
     if (field[1] === "字段") {
       preset.fields ||= [];
       if (!field[2].trim()) continue;
-      const [name, type, unit = "", scope = "本次"] = field[2].split("|").map((part) => part.trim());
-      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容`);
+      const parts = field[2].split("|").map((part) => part.trim());
+      const [name, type, unit = "", scope = "本次", display = ""] = parts;
+      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope) || parts.length > 5 || !["", "仅数值", "名称+数值"].includes(display)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容 | 仅数值或名称+数值（可选）`);
       if (preset.fields.some((item) => item.name === name && item.scope === scope)) throw new Error(`${section}的字段重复：${name}`);
-      preset.fields.push({ name, type, unit, scope });
+      preset.fields.push({ name, type, unit, scope, ...(display ? { display } : {}) });
       continue;
     }
     const list = field[2].split(/[、，,]/).map((part) => part.trim()).filter(Boolean);

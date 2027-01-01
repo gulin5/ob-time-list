@@ -6141,10 +6141,11 @@ function parse(markdown) {
     if (field[1] === "字段") {
       preset.fields ||= [];
       if (!field[2].trim()) continue;
-      const [name, type, unit = "", scope = "本次"] = field[2].split("|").map((part) => part.trim());
-      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容`);
+      const parts = field[2].split("|").map((part) => part.trim());
+      const [name, type, unit = "", scope = "本次", display = ""] = parts;
+      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope) || parts.length > 5 || !["", "仅数值", "名称+数值"].includes(display)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容 | 仅数值或名称+数值（可选）`);
       if (preset.fields.some((item) => item.name === name && item.scope === scope)) throw new Error(`${section}的字段重复：${name}`);
-      preset.fields.push({ name, type, unit, scope });
+      preset.fields.push({ name, type, unit, scope, ...(display ? { display } : {}) });
       continue;
     }
     const list = field[2].split(/[、，,]/).map((part) => part.trim()).filter(Boolean);
@@ -6559,27 +6560,32 @@ function detailLines(record, preset) {
   const configuredTags = (preset?.tags || []).filter(tag => tags.includes(tag));
   const orderedTags = [...new Set([...configuredTags, ...tags])];
   for (const tag of orderedTags) get(tag);
-  const measureText = (name,value,unit) => {
+  const measureText = (name,value,unit,display) => {
     const redundant = ["重量","组数"].includes(name) && unit
       || (name === "项目" && unit === "项") || (name === "次数" && unit === "次");
-    return redundant ? value+" "+unit : name+" "+value+(unit?" "+unit:"");
+    const number = String(value)+(unit?" "+unit:"");
+    const omitName = display === "仅数值" || (display !== "名称+数值" && redundant);
+    return omitName ? number : name+" "+number;
   };
   // Use the form's configured field order for display only. The canonical
   // stored order/signature remains unchanged, and retired fields stay visible.
   const scoped = (preset?.fields || []).filter(field => field.scope === "按内容");
   const session = (preset?.fields || []).filter(field => field.scope === "本次");
-  const fieldOrder = new Map([
-    ...orderedTags.flatMap(tag => scoped.map(field => tag + " · " + field.name)),
-    ...session.map(field => field.name),
-  ].map((name,index) => [name,index]));
+  const fields = new Map([
+    ...orderedTags.flatMap(tag => scoped.map(field => [tag + " · " + field.name, field])),
+    ...session.map(field => [field.name, field]),
+  ]);
+  const fieldOrder = new Map([...fields.keys()].map((name,index) => [name,index]));
   const measurements = [...(record.measurements || [])].sort((a,b) =>
-    (fieldOrder.get(a.name) ?? Infinity) - (fieldOrder.get(b.name) ?? Infinity));
+    (fieldOrder.get(a.name) ?? Number.MAX_SAFE_INTEGER) - (fieldOrder.get(b.name) ?? Number.MAX_SAFE_INTEGER));
   for (const item of measurements) {
     if (item.value === undefined) continue;
     const split = item.name.indexOf(" · ");
     const name = split >= 0 ? item.name.slice(0,split) : "";
     const label = split >= 0 ? item.name.slice(split+3) : item.name;
-    add(name,measureText(label,item.value,item.unit));
+    // Distinct custom metrics may look identical when their names are hidden;
+    // neither value should disappear from the display.
+    get(name).push(measureText(label,item.value,item.unit,fields.get(item.name)?.display));
   }
   for (const part of record.segments || []) {
     get(part.name); add(part.name,part.movement);

@@ -649,3 +649,18 @@ test("单位已说明项目数和次数时省略重复标签，距离及其他�
   ]};
   assert.deepEqual(model.detailLines(record),["腿部 · 4 项 · 4 组 · 15 次 · 19 kg · 跳跃 5 次","距离 4000 米 · 项目 3 · 次数 2 组"]);
 });
+
+test("配置可强制显示名称或省略任意名称，隐藏的同值指标也不合并", () => {
+  const preset={tags:["腿部"],fields:[
+    {name:"项目",scope:"按内容",display:"名称+数值"},
+    {name:"跳跃",scope:"按内容",display:"仅数值"},
+    {name:"冲刺",scope:"按内容",display:"仅数值"},
+    {name:"自定义",scope:"本次",display:"仅数值"},
+  ]};
+  const record={id:"x",project:"健身",minutes:60,content:"",details:"",tags:["腿部"],measurements:[
+    {name:"腿部 · 项目",unit:"项",value:4},{name:"腿部 · 冲刺",unit:"次",value:5},
+    {name:"腿部 · 跳跃",unit:"次",value:5},{name:"自定义",unit:"",value:0},
+  ]};
+  assert.deepEqual(model.detailLines(record,preset),["腿部 · 项目 4 项 · 5 次 · 5 次","0"]);
+  assert.deepEqual(model.readRecords(model.writeRecords("",[record])),[record]);
+});

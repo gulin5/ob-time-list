@@ -56,3 +56,21 @@ test("按文件生成计数器，选择内容才出现下一层，数据往返�
   root.find((el) => el.props.text === "步法").events.click();
   assert.equal(day.draft.measurements.some((item) => item.name === "步法 · 回合"), false);
 });
+
+test("第五列显示方式可选，任意字段可独立控制；旧配置不变且错误值明确报错", () => {
+  const withDisplay=input.replace("回合 | 按内容","回合 | 按内容 | 仅数值").replace("km | 本次","km | 本次 | 名称+数值");
+  const preset=config.parse(withDisplay).presets.击剑;
+  assert.equal(preset.fields[0].display,"仅数值");
+  assert.equal(preset.fields[1].display,"名称+数值");
+  assert.equal(config.parse(input).presets.击剑.fields[0].display,undefined);
+  assert.throws(()=>config.parse(withDisplay.replace("仅数值","别的")) ,/字段格式/);
+  const rec={id:"f",project:"击剑",minutes:30,content:"",details:"",tags:["步法"],measurements:[
+    {name:"步法 · 回合",unit:"回合",value:5},{name:"距离",unit:"km",value:1.5},
+  ]};
+  assert.deepEqual(model.detailLines(rec,preset),["步法 · 5 回合","距离 1.5 km"]);
+  assert.deepEqual(model.readRecords(model.writeRecords("",[rec])),[rec]);
+  const root=new Element("div"),day={draft:rec};
+  fields.render(root,day,preset,()=>{});
+  assert.ok(root.find(el=>el.props.attr?.["aria-label"]==="步法 · 回合"));
+  assert.ok(root.find(el=>el.props.text==="回合"));
+});
