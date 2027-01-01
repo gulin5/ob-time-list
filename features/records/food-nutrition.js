@@ -76,4 +76,41 @@ function search(rows,query,recorded=[]){
   return rows.filter(row=>!text||[row.name,...row.aliases].some(word=>normalize(word).includes(text)))
     .sort((a,b)=>Number(priority.has(b.name))-Number(priority.has(a.name)));
 }
-module.exports = { NUTRIENTS, defaults, parse, template, recordedMatches, search };
+// Transparent, conservative screening cutoffs for finding reference nutrient
+// sources. These are NOT dietary targets, legal nutrient-content claims or
+// a diagnosis. No portion size is assumed and no nutrients are summed.
+const SOURCE_THRESHOLDS = [
+  [1,5],[3,15],[2,5],[4,2.5],[5,80],[6,1.5],[8,10],[9,90],[10,1],
+].map(([index,minimum])=>({index,minimum,name:NUTRIENTS[index][0],unit:NUTRIENTS[index][1]}));
+
+function sourceSummary(rows,words,entries=[]){
+  const names = new Map(), aliases = new Map();
+  for (const row of rows) {
+    names.set(normalize(row.name),row);
+    for(const alias of row.aliases) {
+      const key=normalize(alias);
+      const matches=aliases.get(key)||[];
+      matches.push(row);aliases.set(key,matches);
+    }
+  }
+  const tokens=new Set((words||[]).map(normalize).filter(Boolean));
+  // Exact recorded custom food names can supplement the builtin classifier.
+  // Avoid scanning unknown prose for incidental substrings in the nutrition table.
+  for(const raw of entries)for(const part of String(raw??"").normalize("NFKC").split(/[\s、,，。；;！!？?+＋/|]+/)){
+    const term=normalize(part);
+    if(names.has(term)||aliases.has(term))tokens.add(term);
+  }
+  const matched=[];
+  for(const word of tokens){
+    const exact=names.get(word);
+    const options=exact?[exact]:(aliases.get(word)||[]);
+    if(options.length)matched.push(options);
+  }
+  // If the food name could refer to more than one preparation, require every
+  // available matching preparation to clear the cutoff; null never counts as 0.
+  const sources=SOURCE_THRESHOLDS.filter(({index,minimum})=>matched.some(options=>
+    options.every(row=>Number.isFinite(row.numbers[index])&&row.numbers[index]>=minimum)));
+  return {sources,matched:matched.length,unmatched:tokens.size-matched.length};
+}
+
+module.exports = { NUTRIENTS, SOURCE_THRESHOLDS, defaults, parse, template, recordedMatches, search, sourceSummary };

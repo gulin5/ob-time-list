@@ -704,6 +704,7 @@ class DailyTimeListPlugin extends Plugin {
       query.addEventListener("input", rebuild);
       picker.addEventListener("change", () => detail(rows.find(row => row.name === picker.value)));
       if (this.foodNutritionError) box.createDiv({ cls: "time-list-record-analysis-note", text: "营养库文档有误，暂用内置参考：" + this.foodNutritionError });
+      box.createDiv({ cls: "time-list-record-analysis-note", text: "来源筛选门槛（每 100g，仅作参考）：" + foodNutrition.SOURCE_THRESHOLDS.map(item=>item.name+" ≥ "+item.minimum+" "+item.unit).join("、") + "。无匹配不等于没有摄入。" });
       rebuild();
     };
     box.addEventListener("toggle", open);
@@ -1302,12 +1303,20 @@ class DailyTimeListPlugin extends Plugin {
       row.createSpan({ cls: "time-list-review-meal-quality", text: lifeMealQualityText(meal.quality) });
       if (hasCalories) row.createSpan({ cls: "time-list-review-row-value", text: meal.calories + " kcal", attr: { title: "已记录热量" } });
     }
-    const food = foodClassification.aggregateFood([
+    const foodEntries = [
       ...meals.filter(([key])=>life.meals[key].source !== "skip").map(([key])=>life.meals[key].food),
       ...snacks.map(item=>item.food),
-    ]);
+    ];
+    const food = foodClassification.aggregateFood(foodEntries);
     if (food.described) {
-      if (food.categories.length) box.createDiv({ cls: "time-list-review-meal-food-groups", text: "食物构成：" + food.categories.map(row=>row.label).join(" · ") });
+      const reference = foodNutrition.sourceSummary(this.foodNutritionRows || foodNutrition.defaults(), food.words, foodEntries);
+      const sources = box.createDiv({ cls: "time-list-review-nutrient-sources" });
+      sources.createEl("strong", { cls: "time-list-review-muted", text: "主要营养来源" });
+      if (reference.sources.length) {
+        const chips = sources.createDiv({ cls: "time-list-review-nutrient-chips" });
+        for (const item of reference.sources) chips.createSpan({ text: item.name, attr: { title: "按匹配食物每 100g 参考值 ≥ " + item.minimum + " " + item.unit + " 筛选" } });
+      } else sources.createDiv({ cls: "time-list-record-analysis-note", text: "暂无可确认的营养来源" });
+      sources.createDiv({ cls: "time-list-record-analysis-note", text: "依据已匹配食物的参考值，不代表实际摄入或达标情况。" });
       this.renderFoodNutrition(box, food.words);
     }
   }
@@ -7998,7 +8007,44 @@ function search(rows,query,recorded=[]){
   return rows.filter(row=>!text||[row.name,...row.aliases].some(word=>normalize(word).includes(text)))
     .sort((a,b)=>Number(priority.has(b.name))-Number(priority.has(a.name)));
 }
-return { NUTRIENTS, defaults, parse, template, recordedMatches, search };
+// Transparent, conservative screening cutoffs for finding reference nutrient
+// sources. These are NOT dietary targets, legal nutrient-content claims or
+// a diagnosis. No portion size is assumed and no nutrients are summed.
+const SOURCE_THRESHOLDS = [
+  [1,5],[3,15],[2,5],[4,2.5],[5,80],[6,1.5],[8,10],[9,90],[10,1],
+].map(([index,minimum])=>({index,minimum,name:NUTRIENTS[index][0],unit:NUTRIENTS[index][1]}));
+
+function sourceSummary(rows,words,entries=[]){
+  const names = new Map(), aliases = new Map();
+  for (const row of rows) {
+    names.set(normalize(row.name),row);
+    for(const alias of row.aliases) {
+      const key=normalize(alias);
+      const matches=aliases.get(key)||[];
+      matches.push(row);aliases.set(key,matches);
+    }
+  }
+  const tokens=new Set((words||[]).map(normalize).filter(Boolean));
+  // Exact recorded custom food names can supplement the builtin classifier.
+  // Avoid scanning unknown prose for incidental substrings in the nutrition table.
+  for(const raw of entries)for(const part of String(raw??"").normalize("NFKC").split(/[\s、,，。；;！!？?+＋/|]+/)){
+    const term=normalize(part);
+    if(names.has(term)||aliases.has(term))tokens.add(term);
+  }
+  const matched=[];
+  for(const word of tokens){
+    const exact=names.get(word);
+    const options=exact?[exact]:(aliases.get(word)||[]);
+    if(options.length)matched.push(options);
+  }
+  // If the food name could refer to more than one preparation, require every
+  // available matching preparation to clear the cutoff; null never counts as 0.
+  const sources=SOURCE_THRESHOLDS.filter(({index,minimum})=>matched.some(options=>
+    options.every(row=>Number.isFinite(row.numbers[index])&&row.numbers[index]>=minimum)));
+  return {sources,matched:matched.length,unmatched:tokens.size-matched.length};
+}
+
+return { NUTRIENTS, SOURCE_THRESHOLDS, defaults, parse, template, recordedMatches, search, sourceSummary };
 
 })();
 

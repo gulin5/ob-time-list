@@ -1070,13 +1070,18 @@ test("手机总结页随内容增长，不把长卡片挤进固定视口", () =>
   assert.match(css,/\.is-mobile \.time-list-summary-section,\s*\.is-mobile \.time-list-summary-section > \.time-list-daily-review\s*\{\s*flex-shrink: 0;/);
 });
 
-test("每日总结只显示当日食物构成，具体食物不公开，营养参考默认折叠，不虚构摄入量",()=>{
+test("每日总结只显示主要营养来源，具体食物不公开，营养参考默认折叠，不虚构摄入量",()=>{
  const p=new Plugin(),root=new Element();
  p.renderSummaryMeals(root,h.normalizeLifeRecord({meals:{breakfast:{source:"home",food:"牛奶、鸡蛋"},lunch:{source:"canteen",food:"西兰花、米饭"}},snacks:[{food:"猕猴桃"}]}));
  assert.equal(root.find(el=>el.options.text==="牛奶、鸡蛋"),undefined);
  assert.equal(root.find(el=>el.options.text==="西兰花、米饭"),undefined);
  assert.equal(root.find(el=>el.options.text==="猕猴桃"),undefined);
- assert.ok(root.find(el=>el.options.text==="食物构成：谷薯类 · 蔬菜 · 水果 · 蛋类 · 奶类"));
+ assert.ok(root.find(el=>el.options.text==="主要营养来源"));
+ assert.ok(root.find(el=>el.options.text==="蛋白质"));
+ assert.ok(root.find(el=>el.options.text==="碳水"));
+ assert.ok(root.find(el=>el.options.text==="钙"));
+ assert.ok(root.find(el=>el.options.text==="维生素C"));
+ assert.equal(root.find(el=>String(el.options.text||"").startsWith("食物构成：")),undefined);
  const ref=root.find(el=>el.options.cls==="time-list-food-nutrition");assert.ok(ref);
  assert.ok(!ref.open); // Details are closed by their native default.
  assert.equal(ref.find(el=>el.tag==="select"),undefined);

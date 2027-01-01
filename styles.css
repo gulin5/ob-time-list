@@ -2480,4 +2480,6 @@
 .time-list-food-nutrition-grid span { font-size:10px; color:var(--text-muted); }
 .time-list-food-nutrition-grid strong { font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
 
-.time-list-review-meal-food-groups { margin-top:9px; font-size:10px; color:var(--text-muted); line-height:1.5; overflow-wrap:anywhere; }
+.time-list-review-nutrient-sources { margin-top:9px; }
+.time-list-review-nutrient-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
+.time-list-review-nutrient-chips > span { border:1px solid var(--background-modifier-border); border-radius:6px; padding:1px 6px; color:var(--life-accent,#557c69); font-size:10px; line-height:1.5; }
