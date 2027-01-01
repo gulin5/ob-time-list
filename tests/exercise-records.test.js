@@ -634,8 +634,18 @@ test("运动详情按配置表单顺序显示，历史指标不丢失且不修�
     ]};
   const original=JSON.stringify(record), markdown=model.writeRecords("",[record]);
   const details=model.detailLines(model.readRecords(markdown)[0],preset);
-  assert.deepEqual(details,["腿部 · 项目 4 项 · 4 组 · 次数 15 次 · 19 kg · 旧指标 6","胸部 · 项目 2 项 · 10 kg","距离 4000 米"]);
+  assert.deepEqual(details,["腿部 · 4 项 · 4 组 · 15 次 · 19 kg · 旧指标 6","胸部 · 2 项 · 10 kg","距离 4000 米"]);
   model.detailLines(record,preset);
   assert.equal(JSON.stringify(record),original);
   assert.equal(model.writeRecords("",[record]),markdown);
+});
+
+test("单位已说明项目数和次数时省略重复标签，距离及其他自定义指标名保留", () => {
+  const record={id:"x",project:"健身",minutes:60,content:"",details:"",tags:["腿部"],measurements:[
+    {name:"腿部 · 项目",unit:"项",value:4},{name:"腿部 · 组数",unit:"组",value:4},
+    {name:"腿部 · 次数",unit:"次",value:15},{name:"腿部 · 重量",unit:"kg",value:19},
+    {name:"腿部 · 跳跃",unit:"次",value:5},{name:"距离",unit:"米",value:4000},
+    {name:"项目",unit:"",value:3},{name:"次数",unit:"组",value:2}
+  ]};
+  assert.deepEqual(model.detailLines(record),["腿部 · 4 项 · 4 组 · 15 次 · 19 kg · 跳跃 5 次","距离 4000 米 · 项目 3 · 次数 2 组"]);
 });

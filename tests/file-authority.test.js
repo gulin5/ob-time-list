@@ -694,8 +694,8 @@ test("编辑已保存的运动后，文件写入成功即同步列表、总结�
     const view=render();
     assert.ok(view.all(el=>el.props.text==="2 次 · 55 分钟").length);
     const review=new Element();p.renderSummaryExercise(review,p.getLifeRecord(date),p.summaryExercise);
-    assert.ok(review.all(el=>el.props.text==="腿部 · 项目 4 项 · 4 组 · 次数 15 次 · 25 kg").length);
-    assert.ok(view.all(el=>el.props.text==="腿部 · 项目 4 项 · 4 组 · 次数 15 次 · 25 kg").length);
+    assert.ok(review.all(el=>el.props.text==="腿部 · 4 项 · 4 组 · 15 次 · 25 kg").length);
+    assert.ok(view.all(el=>el.props.text==="腿部 · 4 项 · 4 组 · 15 次 · 25 kg").length);
   } finally { release();await p.fileOperationQueue;await settle(); }
   assert.equal(p.summaryExercise.records[1].minutes,45);
   assert.equal(p.exerciseUI.days.get(date).saving,false);

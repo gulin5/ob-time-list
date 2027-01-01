@@ -165,7 +165,11 @@ function detailLines(record, preset) {
   const configuredTags = (preset?.tags || []).filter(tag => tags.includes(tag));
   const orderedTags = [...new Set([...configuredTags, ...tags])];
   for (const tag of orderedTags) get(tag);
-  const measureText = (name,value,unit) => ["重量","组数"].includes(name) && unit ? value+" "+unit : name+" "+value+(unit?" "+unit:"");
+  const measureText = (name,value,unit) => {
+    const redundant = ["重量","组数"].includes(name) && unit
+      || (name === "项目" && unit === "项") || (name === "次数" && unit === "次");
+    return redundant ? value+" "+unit : name+" "+value+(unit?" "+unit:"");
+  };
   // Use the form's configured field order for display only. The canonical
   // stored order/signature remains unchanged, and retired fields stay visible.
   const scoped = (preset?.fields || []).filter(field => field.scope === "按内容");
