@@ -1215,3 +1215,20 @@ test("作息时间轴默认07:00–24:00，实际早起或凌晨入睡才扩展"
  assert.ok(y(extended,"sleep")>=8 && y(extended,"wake")<=100);
  assert.match(extended,/00:20/);assert.match(extended,/06:45/);
 });
+
+test("生活打卡天数进度条按本月已过天数或历史整月天数计算",()=>{
+ const p=new Plugin(),today=h.todayKey(),month=today.slice(0,7),previous=h.shiftDateKey(month+"-01",-1),previousMonth=previous.slice(0,7);
+ p.settings={dailyFolder:"Daily",dailyCheckins:["写日记","午睡"]};
+ p.lifeDrafts=new Map();
+ p.state={lifeRecords:{[today]:h.normalizeLifeRecord({checkins:["写日记"]}),[previous]:h.normalizeLifeRecord({checkins:["写日记"]})}};
+ const verify=(selected,date,denominator)=>{
+  p.lifeMonth=selected;const root=new Element();p.renderLifeOverview(root,date);
+  const track=root.find(el=>el.options.attr?.["aria-label"]==="写日记 1 天");
+  assert.equal(track.options.attr.title,"1 / "+denominator+" 天");
+  assert.equal(track.children[0].options.attr.style,"width:"+1/denominator*100+"%");
+  const blank=root.find(el=>el.options.attr?.["aria-label"]==="午睡 0 天");
+  assert.equal(blank.children[0].options.attr.style,"width:0%");
+ };
+ verify(month,today,Number(today.slice(8)));
+ verify(previousMonth,previous,Number(previous.slice(8)));
+});

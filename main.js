@@ -1958,12 +1958,13 @@ class DailyTimeListPlugin extends Plugin {
     }
     const ranking = panel.createDiv({ cls: "time-list-life-bar-chart" });
     ranking.createEl("strong", { text: "打卡天数" });
-    const maximum = Math.max(1, ...rows.map((row) => row.count));
+    const elapsedDays = days.filter(day => !day.future).length;
+    const maximum = Math.max(1, elapsedDays);
     for (const row of rows) {
       const bar = ranking.createDiv({ cls: `time-list-life-chart-bar-row${row.warning ? " is-warning" : ""}` });
       bar.createSpan({ cls: "time-list-life-chart-bar-label", text: row.label });
-      const track = bar.createDiv({ cls: "time-list-life-chart-bar-track", attr: { role: "img", "aria-label": `${row.label} ${row.count} 天` } });
-      track.createDiv({ cls: "time-list-life-chart-bar-fill", attr: { style: `width:${row.count / maximum * 100}%` } });
+      const track = bar.createDiv({ cls: "time-list-life-chart-bar-track", attr: { role: "img", "aria-label": `${row.label} ${row.count} 天`, title: `${row.count} / ${elapsedDays} 天` } });
+      track.createDiv({ cls: "time-list-life-chart-bar-fill", attr: { style: `width:${Math.min(100, row.count / maximum * 100)}%` } });
       bar.createSpan({ text: `${row.count} 天` });
     }
   }
