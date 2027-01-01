@@ -2322,8 +2322,8 @@
 .time-list-food-category-row .time-list-review-track { height:5px; margin-top:0; }
 .time-list-food-category-percent { text-align:right; font-variant-numeric:tabular-nums; color:var(--text-muted); }
 
-.time-list-record-month-cell .time-list-calendar-date-with-icon { display:flex; align-items:center; justify-content:center; gap:3px; min-width:0; }
-.time-list-calendar-bowel-icon { display:inline-block; font-size:11px; line-height:1; flex:none; }
+.time-list-record-month-cell > :is(.time-list-calendar-bowel-icon,.time-list-calendar-budget-icon) { align-self:flex-end; margin-top:auto; margin-right:1px; }
+.time-list-calendar-bowel-icon { display:inline-block; font-size:9px; line-height:1; flex:none; }
 
 
 
@@ -2381,7 +2381,7 @@
 .time-list-expense-budget .time-list-review-fill:not(.is-over-budget) { background:#557c69; }
 .time-list-calendar-budget-icon { display:inline-flex; align-items:center; flex:none; color:#557c69; line-height:1; }
 .time-list-calendar-budget-icon.is-over { color:#bc806e; }
-.time-list-calendar-budget-icon svg { width:12px; height:12px; stroke-width:1.65; }
+.time-list-calendar-budget-icon svg { width:10px; height:10px; stroke-width:1.65; }
 .is-mobile .time-list-expense-budget-input { font-size:16px; min-height:44px; }
 
 .time-list-input-modal .time-list-modal-actions.time-list-modal-actions-top { margin-top:0; margin-bottom:8px; }

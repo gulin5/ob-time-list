@@ -2778,9 +2778,7 @@ class DailyTimeListPlugin extends Plugin {
       const budget=isExpense&&!day.error&&date<=todayKey()?recordAnalysis.budgetStatus(day.amount,this.getMonthlyExpenseBudget(this.summaryMonth),dates.length):null;
       const description = (day.error || [value || "无运动/消费记录", ...projects.map((project) => project.name + " " + formatCompactMinutes(project.minutes))].join(" · ")) + (bowelCount ? " · 排便 " + bowelCount + " 次" : "") + (menstruating ? " · 经期" : "") + (isExpense && day.worth > 0 ? " · 值得 "+money(day.worth) : "") + (isExpense && day.regret > 0 ? " · 不值得 "+money(day.regret) : "") + (budget?" · "+(budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内"):"");
       const cell = grid.createDiv({ cls: ["time-list-calendar-cell", "time-list-record-month-cell", date === todayKey() ? "is-today" : "", menstruating ? "is-menstruating" : ""].filter(Boolean).join(" "), attr: { title: date + " · " + description, "aria-label": date + " " + description, "data-date": date } });
-      const dateLabel=cell.createDiv({ cls: "time-list-calendar-date"+(bowelCount||budget?" time-list-calendar-date-with-icon":""), text: String(Number(date.slice(8))) });
-      if(bowelCount)dateLabel.createSpan({cls:"time-list-calendar-bowel-icon",text:"💩",attr:{title:"排便 "+bowelCount+" 次","aria-label":"排便 "+bowelCount+" 次"}});
-      if(budget){const status=dateLabel.createSpan({cls:"time-list-calendar-budget-icon"+(budget.over?" is-over":""),attr:{title:budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内","aria-label":budget.over?"超预算":"预算内"}});appendInlineIcon(status,budget.over?"frown":"piggy-bank");}
+      cell.createDiv({ cls: "time-list-calendar-date", text: String(Number(date.slice(8))) });
       if (value && isExpense && !day.error) {
         const price = cell.createDiv({ cls: "time-list-record-month-value is-money" });
         renderAmount(price, value);
@@ -2805,6 +2803,10 @@ class DailyTimeListPlugin extends Plugin {
       for (const project of projects) {
         cell.createDiv({ cls: "time-list-calendar-project-tag", text: project.name, attr: { style: "--project-color:" + exerciseModel.projectColor(project.name), title: project.name + " · " + formatCompactMinutes(project.minutes) } });
       }
+      // Put the status badge in the bottom-right, in flow after all details.
+      // Keeping it in flow prevents overlap when a date has many project tags.
+      if(bowelCount)cell.createSpan({cls:"time-list-calendar-bowel-icon",text:"💩",attr:{title:"排便 "+bowelCount+" 次","aria-label":"排便 "+bowelCount+" 次"}});
+      if(budget){const status=cell.createSpan({cls:"time-list-calendar-budget-icon"+(budget.over?" is-over":""),attr:{title:budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内","aria-label":budget.over?"超预算":"预算内"}});appendInlineIcon(status,budget.over?"frown":"piggy-bank");}
     }
   }
   buildDailyTrajectory(focusDate) {

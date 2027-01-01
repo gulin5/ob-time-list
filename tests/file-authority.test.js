@@ -553,7 +553,7 @@ test("运动饮食分析与消费分析独立切换，保留学习时间线和�
  const has=(root,txt)=>root.all(el=>el.props.text===txt).length>0;
  p.calendarMetric="exercise";let root=view();
  const marked=root.all(el=>el.props.cls==="time-list-calendar-bowel-icon");assert.equal(marked.length,1);assert.equal(marked[0].props.text,"💩");assert.equal(marked[0].props.attr.title,"排便 2 次");
- const menstrual=root.all(el=>el.props.cls?.split(" ").includes("is-menstruating"));assert.equal(menstrual.length,1);assert.equal(menstrual[0].props.attr["data-date"],day);assert.ok(menstrual[0].all(el=>el.props.cls==="time-list-calendar-bowel-icon").length);
+ const menstrual=root.all(el=>el.props.cls?.split(" ").includes("is-menstruating"));assert.equal(menstrual.length,1);assert.equal(menstrual[0].props.attr["data-date"],day);assert.ok(menstrual[0].all(el=>el.props.cls==="time-list-calendar-bowel-icon").length);assert.equal(menstrual[0].children.at(-1),marked[0]);assert.equal(menstrual[0].children[0].props.cls,"time-list-calendar-date");
  assert.ok(label(root,"切换到分析"));label(root,"切换到分析").events.click();
  root=view();assert.ok(label(root,"切换到月历"));assert.ok(has(root,"运动概览"));assert.ok(has(root,"饮食概览"));assert.ok(!has(root,"每日运动时长"));assert.ok(!has(root,"饮食来源"));assert.ok(label(root,"均衡 100%"));assert.ok(has(root,"频次占比"));assert.ok(!has(root,"已识别 1 / 2 条食物记录，含加餐"));assert.ok(!has(root,"1 条内容未识别，不推测其中的食材。"));assert.ok(has(root,"每日饮水量"));assert.ok(!has(root,"排便统计"));
  assert.ok(has(root,"40m"));assert.equal(root.all(el=>el.props.cls==="time-list-record-analysis-ring-disc").length,1);const sportChart=root.all(el=>el.props.cls==="time-list-record-analysis-sport-chart")[0];assert.match(sportChart.innerHTML,/2026-11-03 · 40m/);assert.match(sportChart.innerHTML,/data-sport-index="2"/);assert.match(sportChart.innerHTML,/time-list-sport-selected-label" visibility="hidden"/);assert.ok(!has(root,"点击柱子查看当天时长"));assert.equal((sportChart.innerHTML.match(/data-sport-index=/g)||[]).length,1);assert.ok(has(root,"自己做饭"));assert.ok(has(root,"100 kcal"));const waterChart=root.all(el=>el.props.cls==="time-list-record-analysis-water-line")[0];assert.match(waterChart.innerHTML,/2026-11-03 · 200 mL/);assert.match(waterChart.innerHTML,/data-water-index="2"/);assert.equal((waterChart.innerHTML.match(/data-water-index=/g)||[]).length,1);assert.ok(root.all(el=>el.props.attr?.role==="progressbar"&&el.props.attr["aria-label"]==="奶类").length===1);assert.ok(!has(root,"牛奶"));assert.ok(!has(root,"鸡蛋"));assert.ok(!has(root,"黑麦面包"));assert.ok(!has(root,"不公开"));
@@ -585,7 +585,11 @@ test("月预算通过分析面板写入消费文档，切换月份独立，消�
  }
  p.summaryMonth=month;const root=new Element();p.renderRecordMonth(root,"expenses");
  const icons=root.all(el=>el.props.cls?.startsWith("time-list-calendar-budget-icon"));assert.equal(icons.length,2);
- assert.equal(root.all(el=>el.props.cls==="time-list-calendar-date time-list-calendar-date-with-icon"&&el.children.some(c=>icons.includes(c))).length,2);
+ const budgetCells=root.all(el=>el.props.cls?.includes("time-list-record-month-cell")&&icons.includes(el.children.at(-1)));
+ assert.equal(budgetCells.length,2);
+ for(const cell of budgetCells)assert.equal(cell.children[0].props.cls,"time-list-calendar-date");
+ const css=fs.readFileSync(path.join(__dirname,"../styles.css"),"utf8");
+ assert.match(css,/align-self:flex-end; margin-top:auto;/);
  assert.equal(icons[0].props.attr.title,"超预算 ¥1.00");assert.equal(icons[1].props.attr.title,"预算内");
  const regrets=root.all(el=>el.props.cls==="time-list-calendar-review is-regret"),worth=root.all(el=>el.props.cls==="time-list-calendar-review is-worth");assert.equal(regrets.length,2);assert.equal(worth.length,1);assert.ok(regrets[0].all(el=>el.props.text==="¥11").length);assert.ok(regrets[1].all(el=>el.props.text==="¥2").length);assert.ok(worth[0].all(el=>el.props.text==="¥6").length);regrets[0].events.click();assert.equal(p.expenseUI.date,"2026-11-01");worth[0].events.click();assert.equal(p.expenseUI.date,"2026-11-02");assert.equal(p.recordsTab,"expenses");
  assert.ok(root.all(el=>el.props.text==="每日预算 ¥10.00").length);assert.equal(root.all(el=>el.props.text==="本月预算").length,0);
