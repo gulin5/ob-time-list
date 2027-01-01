@@ -22,6 +22,7 @@ const modules = [
   ["expense-model", "expenseModel"],
   ["expense-config", "expenseConfig"],
   ["expense-panel", "expensePanel"],
+  ["food-classification", "foodClassification"],
   ["record-analysis", "recordAnalysis"],
   ["panel", "recordsPanel"],
 ];

@@ -828,7 +828,8 @@ test("总结区分缺失热量、明确为零、读取消费失败和无消费�
  const plugin=new Plugin(),root=new Element();
  plugin.renderSummaryMeals(root,h.normalizeLifeRecord({meals:{breakfast:{source:"home"},lunch:{source:"canteen",calories:0}}}));
  assert.ok(root.find(el=>el.options.text==="0 kcal"));
- assert.ok(root.find(el=>el.options.text==="—"&&el.options.attr?.title==="热量未记录"));
+ assert.equal(root.find(el=>el.options.text==="—"&&el.options.attr?.title==="热量未记录"),undefined);
+ assert.ok(root.find(el=>el.options.cls==="time-list-review-meal-row has-calories"));
  const missing=new Element();plugin.renderSummaryExpense(missing,null);assert.ok(missing.find(el=>el.options.text==="—"));
  const zero=new Element();plugin.renderSummaryExpense(zero,0);assert.ok(zero.find(el=>el.options.text==="¥0.00"));
  const error=new Element();plugin.renderSummaryExpense(error,null,"bad data");assert.ok(error.find(el=>el.options.text==="读取失败"));

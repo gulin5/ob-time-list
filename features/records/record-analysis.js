@@ -1,5 +1,6 @@
 "use strict";
 const expense = require("./expense-model");
+const food = require("./food-classification");
 // Work only from the same file snapshots used by the calendar. No daily data is written.
 const sum = (values)=>values.reduce((total,value)=>total+value,0);
 const ranked = (map)=>[...map.values()].sort((a,b)=>b.value-a.value||a.label.localeCompare(b.label));
@@ -10,7 +11,7 @@ function exerciseDiet(dates,exerciseSnapshots,getLife){
   const projects=new Map(),sources=new Map(),qualities=new Map(),daily=[];
   let trainingDays=0,sessions=0,minutes=0,exerciseErrors=0,activityErrors=0,steps=0,stepDays=0;
   let meals=0,eaten=0,rated=0,balanced=0,calorieMeals=0,calories=0,fullDays=0,fullCalories=0;
-  const waterDaily=[];
+  const waterDaily=[],foodEntries=[];
   for(const date of dates){
     const life=getLife(date)||{},snapshot=exerciseSnapshots?.get(date);
     if(snapshot?.error){exerciseErrors++;daily.push({date,minutes:null,error:true});}
@@ -29,17 +30,18 @@ function exerciseDiet(dates,exerciseSnapshots,getLife){
       if(!meal?.source){complete=false;continue;}
       meals++;add(sources,meal.source,1);
       if(meal.source==="skip")continue;
-      eaten++;
+      eaten++;foodEntries.push(meal.food);
       if(meal.quality){rated++;add(qualities,meal.quality,1);if(meal.quality==="balanced")balanced++;}
       if(Number.isFinite(meal.calories)&&meal.calories>=0){calorieMeals++;calories+=meal.calories;dayCalories+=meal.calories;}
       else complete=false;
     }
     if(complete){fullDays++;fullCalories+=dayCalories;}
+    for(const snack of life.snacks||[])if(String(snack?.food??"").trim())foodEntries.push(snack.food);
     const waterAmount=life.waterEntries?.length?sum(life.waterEntries.map(item=>item.ml)):null;
     waterDaily.push({date,amount:waterAmount});
   }
   return {trainingDays,sessions,minutes,projects:ranked(projects),exerciseErrors,activityErrors,steps,stepDays,daily,
-    meals,eaten,rated,balanced,sources:ranked(sources),qualities:ranked(qualities),calorieMeals,calories,fullDays,fullCalories,waterDaily,possibleMeals:dates.length*3};
+    meals,eaten,rated,balanced,sources:ranked(sources),qualities:ranked(qualities),food:food.aggregateFood(foodEntries),calorieMeals,calories,fullDays,fullCalories,waterDaily,possibleMeals:dates.length*3};
 }
 function expenses(dates,snapshots){
   const categories=new Map(),daily=[];let total=0,fixed=0,variable=0,days=0,transactions=0,errors=0,overflow=false;

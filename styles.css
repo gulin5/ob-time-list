@@ -2026,6 +2026,8 @@
 .time-list-review-exercise-detail { font-size:10px; color:var(--text-muted); line-height:1.5; margin-top:3px; overflow-wrap:anywhere; }
 .time-list-review-activity { margin-top:10px; }
 .time-list-review-meal-row { display:grid; grid-template-columns:30px minmax(0,1fr) minmax(0,auto) auto; align-items:baseline; column-gap:8px; margin-top:9px; font-size:12px; }
+.time-list-review-meal-row:not(.has-calories) { grid-template-columns:30px minmax(0,1fr) auto; }
+.time-list-review-meal-row:not(.has-calories) .time-list-review-meal-quality { text-align:right; }
 .time-list-review-meal-quality { font-size:10px; color:var(--text-muted); overflow-wrap:anywhere; }
 .time-list-review-muted,.time-list-review-empty { color:var(--text-muted); font-size:11px; }
 .time-list-review-expense { padding:12px 0 0; }
@@ -2242,6 +2244,7 @@
   .is-mobile .time-list-root .time-list-meal-choice-line .time-list-life-chips { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .is-mobile .time-list-daily-review { padding-inline:12px; }
   .is-mobile .time-list-review-meal-row { grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) auto; }
+  .is-mobile .time-list-review-meal-row:not(.has-calories) { grid-template-columns:26px minmax(0,1fr) auto; }
   .is-mobile .time-list-review-meal-quality { overflow-wrap:anywhere; }
 }
 
@@ -2291,6 +2294,7 @@
 .time-list-record-analysis-progress-label { display:flex; align-items:baseline; justify-content:space-between; gap:7px; font-size:11px; }
 .time-list-record-analysis-progress-label strong { color:var(--text-muted); font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .time-list-record-analysis-progress-row .time-list-review-track { height:6px; margin-top:4px; }
+.time-list-record-analysis-food-examples { font-size:10px; color:var(--text-muted); line-height:1.4; margin-top:3px; overflow-wrap:anywhere; }
 
 .time-list-record-month-cell .time-list-calendar-date-with-icon { display:flex; align-items:center; justify-content:center; gap:3px; min-width:0; }
 .time-list-calendar-bowel-icon { display:inline-block; font-size:11px; line-height:1; flex:none; }

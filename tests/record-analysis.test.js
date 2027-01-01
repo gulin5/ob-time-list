@@ -44,3 +44,34 @@ test("每日预算按月份实际天数计算，超额比较整数分，缺失�
  assert.equal(model.budgetStatus(null,310000,31),null);
  assert.equal(model.budgetStatus(10000,null,31),null);
 });
+
+test("按实际饮食文字归纳类别，含加餐；同一记录同类只计一次，未知和空内容不推断",()=>{
+ const life={
+  [dates[0]]:{meals:{breakfast:{source:"home",food:"牛奶、鸡蛋、黑麦面包、酸奶"},lunch:{source:"canteen",food:"盒饭"},dinner:{source:"home",food:"小白菜、豆腐、米饭"}},snacks:[{food:"猕猴桃、芭乐"}]},
+  [dates[1]]:{meals:{breakfast:{source:"home",food:"牛奶和鸡蛋"},lunch:{source:"out",food:""},dinner:{source:"skip",food:"牛肉"}},snacks:[{food:"烤虾、虾仁"}]},
+  [dates[2]]:{meals:{lunch:{source:"home",food:"鱼香茄子，鸡蛋糕、奶茶，没吃牛肉"}}}
+ };
+ const d=model.exerciseDiet(dates,new Map(),date=>life[date]||{});
+ assert.equal(d.food.entries,8);
+ assert.equal(d.food.described,7);
+ assert.equal(d.food.recognized,6);
+ assert.equal(d.food.unclassified,1);
+ assert.equal(d.food.missing,1);
+ const counts=Object.fromEntries(d.food.categories.map(row=>[row.label,row.value]));
+ assert.deepEqual(counts,{"谷薯类":2,"蔬菜":2,"水果":1,"鱼虾贝类":1,"蛋类":2,"奶类":2,"豆类":1,"零食与饮料":1});
+ assert.ok(d.food.categories.find(row=>row.label==="奶类").examples.includes("牛奶"));
+ assert.equal(d.food.categories.some(row=>row.label==="肉禽类"),false);
+});
+
+test("不把菜名中的调味词、零食或否定描述当作食材，也不推断模糊食物",()=>{
+ const {classifyFood,aggregateFood}=require("../features/records/food-classification");
+ const groups=text=>[...new Set(classifyFood(text).map(row=>row.label))];
+ assert.deepEqual(groups("盒饭；便当；外卖；食堂；constructor"),[]);
+ assert.deepEqual(groups("鱼香茄子、奶茶、鸡蛋糕、没有吃鸡腿"),["蔬菜","零食与饮料"]);
+ assert.deepEqual(groups("牛奶面包，燕麦奶，亚麻籽油"),["谷薯类"]);
+ assert.deepEqual(groups("鸡蛋没吃牛肉"),["蛋类"]);
+ assert.deepEqual(groups("无糖酸奶、无盐豌豆"),["奶类","豆类"]);
+ assert.deepEqual(groups("鱼"),["鱼虾贝类"]);
+ assert.equal(aggregateFood(["牛奶 牛奶 酸奶"]).categories[0].value,1);
+ assert.equal(aggregateFood(["牛奶 牛奶 酸奶"]).categories[0].examples.length,2);
+});
