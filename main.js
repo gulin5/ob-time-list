@@ -2784,7 +2784,9 @@ class DailyTimeListPlugin extends Plugin {
       if (value && isExpense && !day.error) {
         const price = cell.createDiv({ cls: "time-list-record-month-value is-money" });
         renderAmount(price, value);
-      } else if (value) cell.createDiv({ cls: "time-list-record-month-value" + (day.error ? " is-error" : ""), text: value });
+      } else if (value && !day.error) {
+        cell.createDiv({ cls: "time-list-record-month-value is-duration", text: value, attr: { style: "--duration-width:" + (value.length * .82).toFixed(2), title: value } });
+      } else if (value) cell.createDiv({ cls: "time-list-record-month-value is-error", text: value });
       if(isExpense && date<=todayKey()){
         for(const [review,label,icon] of [["worth","值得","heart"],["regret","不值得","heart-crack"]]){
           if(!(day[review]>0))continue;

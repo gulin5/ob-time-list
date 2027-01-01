@@ -884,7 +884,28 @@ test("消费月历窄格金额整数与缩小的小数同一行，较大金额�
   if(value==="¥1234567.89") assert.ok(unit>prev);
  }
  const css=fs.readFileSync(path.join(__dirname,"../styles.css"),"utf8");
- assert.match(css,/\.time-list-record-month-value\.is-money\s*\{[^}]*white-space:nowrap/);
+ assert.match(css,/\.time-list-record-month-value\.is-money[^{}]*\{[^}]*white-space:nowrap/);
  assert.match(css,/\.time-list-calendar-money-fraction\s*\{[^}]*font-size:\.72em/);
  assert.match(css,/\.time-list-calendar-money\s*\{[^}]*100cqi/);
+});
+
+test("运动月历时长完整单行适配，运动标签保持原样",async()=>{
+ const env=await ready(setup({})),p=env.plugin;
+ p.summaryMonth="2026-12";
+ p.getCalendarRecordDay=date=>date==="2026-12-01"?{minutes:70,projects:[{name:"日常",minutes:10},{name:"健身",minutes:60}]}:date==="2026-12-02"?{minutes:720+35,projects:[{name:"游泳",minutes:755}]}:{minutes:0,projects:[]};
+ class Element{
+  constructor(props={}){this.props=props;this.children=[];this.events={};}
+  createEl(tag,props){const el=new Element(props);this.children.push(el);return el;}
+  createDiv(props){return this.createEl("div",props);}createSpan(props){return this.createEl("span",props);}
+  addClass(){}addEventListener(name,fn){this.events[name]=fn;}
+  all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+ }
+ const root=new Element();p.renderRecordMonth(root,"exercise");
+ const times=root.all(el=>el.props.cls==="time-list-record-month-value is-duration");
+ assert.deepEqual(times.map(el=>el.props.text),["1h10m","12h35m"]);
+ assert.ok(Number(times[0].props.attr.style.split(":")[1])<Number(times[1].props.attr.style.split(":")[1]));
+ assert.deepEqual(root.all(el=>el.props.cls==="time-list-calendar-project-tag").map(el=>el.props.text),["日常","健身","游泳"]);
+ const css=fs.readFileSync(path.join(__dirname,"../styles.css"),"utf8");
+ assert.match(css,/\.time-list-record-month-value\.is-duration\s*\{[^}]*white-space:nowrap/);
+ assert.match(css,/\.time-list-record-month-value\.is-duration\s*\{[^}]*100cqi/);
 });
