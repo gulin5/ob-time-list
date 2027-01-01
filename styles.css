@@ -2056,6 +2056,7 @@
 .time-list-meal-heading strong { font-size:14px; font-weight:600; }
 .time-list-meals-section button.time-list-meal-repeat { border:1px solid var(--background-modifier-border); border-radius:6px; background:transparent; font-size:10px; color:var(--text-muted); height:24px; min-height:24px; padding:0 7px; }
 .time-list-meal-choice-line .time-list-life-chips { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
+.time-list-meal-choice-line.time-list-meal-quality-choices .time-list-life-chips { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .time-list-meals-section .time-list-meal-choice-line button.time-list-life-chip { width:100%; height:34px; min-height:34px; padding:3px 2px; font-size:11px; line-height:1.15; }
 .time-list-meals-section .time-list-meal-choice-line button.time-list-life-chip:disabled,
 .time-list-meals-section button.time-list-meal-repeat:disabled { opacity:.42; cursor:default; }
@@ -2328,8 +2329,6 @@
 .time-list-food-quality-face { display:inline-flex; align-items:center; justify-content:center; color:#a58b65; }
 .time-list-food-quality-face .time-list-inline-icon svg { width:22px; height:22px; stroke-width:1.6; }
 .time-list-food-quality-face.is-balanced { color:#557c69; }
-.time-list-food-quality-face.is-lowVeg { color:#87976e; }
-.time-list-food-quality-face.is-lowProtein { color:#8196a6; }
 .time-list-food-quality-face.is-heavy { color:#c0935f; }
 .time-list-food-quality-face.is-quick { color:#b88b7f; }
 .time-list-food-quality-face.is-mixed { color:var(--text-muted); }

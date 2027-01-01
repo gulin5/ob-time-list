@@ -350,6 +350,14 @@ test("生活界面合并作息与状态，饮食独立录入且保留原数据",
   assert.equal(Object.values(plugin.state.lifeRecords)[0].footBath, true);
   const quality = () => renderMeals().find((el) => el.options.attr?.["aria-label"] === "早餐感受");
   assert.ok(quality());
+  for(const meal of ["早餐","午餐","晚餐"]){
+    const group=renderMeals().find(el=>el.options.attr?.["aria-label"]===meal+"感受");
+    assert.deepEqual(group.children[0].children.map(el=>el.options.attr["aria-label"]),["均衡","偏油/重口","随便应付"]);
+  }
+  for(const value of ["balanced","heavy","quick"]){
+    const input={meals:{breakfast:{source:"home",quality:value}}};
+    assert.equal(h.parseLifeRecordBlock(h.buildLifeRecordBlock(input,h.todayKey()),h.todayKey()).meals.breakfast.quality,value);
+  }
   assert.equal(quality().find((el) => el.tag === "button").disabled, true);
   await click("自己做饭", renderMeals);
   assert.ok(quality());

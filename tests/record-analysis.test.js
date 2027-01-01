@@ -5,7 +5,7 @@ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04"];
 test("运动饮食按真实记录与覆盖率统计，旧运动备用、全天与单次不相加、空值不计零",()=>{
  const ex=new Map([[dates[0],{records:[{project:"步行",minutes:15},{project:"步行",minutes:20}],activity:{steps:0}}],[dates[1],{records:[],activity:{steps:3000}}],[dates[2],{error:"bad",activityError:"bad"}]]);
  const life={
-  [dates[0]]:{exercise:{type:"旧运动",minutes:99},meals:{breakfast:{source:"home",quality:"balanced",calories:0},lunch:{source:"canteen",quality:"lowVeg",calories:500},dinner:{source:"skip"}},waterEntries:[{ml:250}],bowelTimes:[""]},
+  [dates[0]]:{exercise:{type:"旧运动",minutes:99},meals:{breakfast:{source:"home",quality:"balanced",calories:0},lunch:{source:"canteen",quality:"heavy",calories:500},dinner:{source:"skip"}},waterEntries:[{ml:250}],bowelTimes:[""]},
   [dates[1]]:{exercise:{type:"泰拳",minutes:30},meals:{breakfast:{source:"out",quality:"",calories:undefined}},waterEntries:[{ml:500}]}
  };
  const d=model.exerciseDiet(dates,ex,date=>life[date]||{});

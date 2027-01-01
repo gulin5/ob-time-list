@@ -34,7 +34,7 @@ const TASK_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
 const DIARY_CALLOUT_TYPE = LIFE_CALLOUT_TYPE;
 const LIFE_MEALS = [["breakfast", "早餐"], ["lunch", "午餐"], ["dinner", "晚餐"]];
 const LIFE_MEAL_SOURCES = [["", "未记录"], ["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"], ["skip", "未吃"]];
-const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["lowVeg", "蔬菜不足"], ["lowProtein", "蛋白质不足"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
+const LIFE_MEAL_QUALITIES = [["", "饮食感受"], ["balanced", "均衡"], ["heavy", "偏油/重口"], ["quick", "随便应付"]];
 const LIFE_MEAL_SUMMARY = [["home", "自己做饭"], ["canteen", "食堂"], ["takeout", "点外卖"], ["out", "外出吃"]];
 const LIFE_LEVEL_SUMMARY = [["high", "高"], ["medium", "中"], ["low", "低"]];
 const LIFE_ENERGY_LEVELS = [["exhausted", "耗尽", "battery", 1], ["reduced", "偏低", "battery-low", 2], ["average", "正常", "battery-medium", 3], ["good", "较好", "battery-full", 4], ["full", "充沛", "battery-charging", 5]];
@@ -1756,7 +1756,7 @@ class DailyTimeListPlugin extends Plugin {
         });
       });
       const group = (name, options, field, onChange) => {
-        const line = row.createDiv({ cls: "time-list-meal-choice-line", attr: { role: "group", "aria-label": name } });
+        const line = row.createDiv({ cls: "time-list-meal-choice-line"+(field==="quality"?" time-list-meal-quality-choices":""), attr: { role: "group", "aria-label": name } });
         const buttons = line.createDiv({ cls: "time-list-life-chips" });
         return options.filter(([value]) => value).map(([value, title]) => {
           const active = getRecord().meals[key][field] === value;
@@ -2637,7 +2637,7 @@ class DailyTimeListPlugin extends Plugin {
     const renderQualityFace=parent=>{
       if(!dominant)return;
       const key=tied?"mixed":dominant.label;
-      const face={balanced:"smile",lowVeg:"leaf",lowProtein:"egg",heavy:"flame",quick:"sandwich",mixed:"meh"}[key]||"meh";
+      const face={balanced:"smile",heavy:"flame",quick:"sandwich",mixed:"meh"}[key]||"meh";
       const description=tied?"多种饮食评价并列":lifeMealQualityText(key)+" "+formatPercent(dominant.value,data.rated);
       const badge=parent.createSpan({cls:"time-list-food-quality-face is-"+key,attr:{role:"img",title:description,"aria-label":description}});
       appendInlineIcon(badge,face);
