@@ -1197,3 +1197,21 @@ test("作息精力三色折线使用独立轴，跨午夜连续，漏记断开�
  assert.ok(sleepYs[1]<sleepYs[0]);
  assert.doesNotMatch(svg,/NaN|Infinity/);
 });
+
+test("作息时间轴默认07:00–24:00，实际早起或凌晨入睡才扩展",()=>{
+ const days=h.buildLifeChartDays([
+  {date:"2026-12-01",sleepTime:"22:54",wakeTime:"08:03",energyLevel:"good"},
+  {date:"2026-12-02",sleepTime:"22:11",wakeTime:"07:14"},
+ ],"2026-12","2026-12-02");
+ const svg=h.renderLifeCombinedTrendSvg(days);
+ const axis=src=>[...src.matchAll(/text-anchor="end"[^>]*>([^<]+)<\/text>/g)].map(m=>m[1]);
+ assert.deepEqual(axis(svg),["07:00","12:00","16:00","20:00","24:00"]);
+ const y=(src,key)=>Number(src.match(new RegExp('data-series-point="'+key+'"[^>]*cy="([0-9.]+)"'))[1]);
+ assert.ok(y(svg,"sleep")<y(svg,"wake"));
+ const extended=h.renderLifeCombinedTrendSvg(h.buildLifeChartDays([
+  {date:"2026-12-01",sleepTime:"00:20",wakeTime:"06:45"},
+ ],"2026-12","2026-12-01"));
+ assert.deepEqual(axis(extended),["06:30","12:00","16:00","20:00","00:30"]);
+ assert.ok(y(extended,"sleep")>=8 && y(extended,"wake")<=100);
+ assert.match(extended,/00:20/);assert.match(extended,/06:45/);
+});

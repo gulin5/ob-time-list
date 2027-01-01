@@ -5333,8 +5333,8 @@ function calculateLifeWeekRate(records, today = todayKey()) {
   return { completed, total, percent: total ? Math.round(completed / total * 100) : 0 };
 }
 
-// One compact chart, two explicit scales. The overnight time axis is unwrapped
-// across midnight, while the five energy levels use the independent right axis.
+// One compact chart, two explicit scales. Clock time runs 07:00–24:00
+// by default; sleep after midnight extends beyond 24:00 instead of jumping.
 function renderLifeCombinedTrendSvg(days) {
   const width = 320, height = 122, left = 31, right = 287, top = 8, bottom = 100;
   const midpoint = 24 * 60;
@@ -5342,24 +5342,24 @@ function renderLifeCombinedTrendSvg(days) {
     const sleep = timeToMinutes(day.sleepTime), wake = timeToMinutes(day.wakeTime);
     return {
       ...day,
-      sleep: !day.future && sleep >= 0 ? sleep + (day.sleepDate === day.date ? midpoint : 0) : null,
-      wake: !day.future && wake >= 0 ? wake + midpoint : null,
+      sleep: !day.future && sleep >= 0 ? sleep + (sleep < 12 * 60 ? midpoint : 0) : null,
+      wake: !day.future && wake >= 0 ? wake : null,
       energy: !day.future && Number.isInteger(day.energy) && day.energy >= 1 && day.energy <= 5 ? day.energy : null,
     };
   });
   const times = points.flatMap(p => [p.sleep, p.wake]).filter(v => v !== null);
-  const minTime = Math.min(20 * 60, ...times);
-  const maxTime = Math.max(36 * 60, ...times);
-  const step = maxTime - minTime > 24 * 60 ? 8 * 60 : maxTime - minTime > 16 * 60 ? 6 * 60 : 4 * 60;
-  const low = Math.floor(minTime / step) * step, high = Math.ceil(maxTime / step) * step;
+  const minTime = Math.min(7 * 60, ...times);
+  const maxTime = Math.max(24 * 60, ...times);
+  // Expand only when recorded points fall outside the normal day range.
+  const low = Math.floor(minTime / 30) * 30, high = Math.ceil(maxTime / 30) * 30;
   const x = i => left + (right - left) * i / Math.max(1, points.length - 1);
   const timeY = value => bottom - (value - low) / (high - low) * (bottom - top);
   const energyY = value => bottom - (value - 1) / 4 * (bottom - top);
   const n = value => value.toFixed(2);
   const label = (px, py, text, anchor = "middle") => `<text x="${n(px)}" y="${n(py)}" text-anchor="${anchor}" dominant-baseline="middle" class="time-list-life-combined-axis">${escapeHtml(text)}</text>`;
-  const timeLabel = value => String(Math.floor(value / 60) % 24).padStart(2, "0") + ":00";
+  const timeLabel = value => value === midpoint ? "24:00" : String(Math.floor(value / 60) % 24).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
   const grid = [];
-  for (let t = low; t <= high; t += step) {
+  for (const t of [low, 12 * 60, 16 * 60, 20 * 60, high]) {
     const py = timeY(t);
     grid.push(`<line x1="${left}" x2="${right}" y1="${n(py)}" y2="${n(py)}" class="time-list-life-svg-grid"/>`, label(left - 3, py, timeLabel(t), "end"));
   }
@@ -5391,7 +5391,7 @@ function renderLifeCombinedTrendSvg(days) {
     flush();
     paths.push(...markers);
   }
-  const accessibility = "作息与精力每日变化，左轴时间、右轴精力等级，入睡按起床日所在记录显示，缺失日期断线。" + descriptions.join("；");
+  const accessibility = "作息与精力每日变化，左轴时间、右轴精力等级，时间轴默认07:00至24:00，超出范围按实际记录扩展，入睡按起床日所在记录显示，缺失日期断线。" + descriptions.join("；");
   return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(accessibility)}">${grid.join("")}${paths.join("")}</svg>`;
 }
 
