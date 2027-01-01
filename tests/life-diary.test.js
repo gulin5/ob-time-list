@@ -517,7 +517,7 @@ test("图表按月逐日呈现，漏记保持空白，未来记录不进入图�
   assert.equal(h.isValidLifeDate("2023-02-29"), false);
 });
 
-test("生活概览顶部展示作息与精力三色折线，连续打卡移入日历标题，不展示已记录天数", () => {
+test("生活概览顶部展示作息与精力三色折线，连续记录移入日历标题，不展示已记录天数", () => {
   const plugin = new Plugin();
   const today = h.todayKey();
   plugin.settings = { dailyFolder: "Daily", dailyCheckins: [] };
@@ -529,13 +529,14 @@ test("生活概览顶部展示作息与精力三色折线，连续打卡移入�
   const root = render();
   const overview = root.find((el) => el.options.cls === "time-list-life-overview-stats");
   assert.ok(overview.find((el) => el.options.text === "作息与精力"));
+  assert.ok(overview.find((el) => el.options.text === "昨晚入睡"));
   assert.equal(overview.find((el) => el.options.text === "本周完成率"), undefined);
   assert.equal(overview.find((el) => el.options.cls === "time-list-life-week-progress"), undefined);
   assert.ok(overview.find((el) => el.options.cls === "time-list-life-combined-svg").innerHTML.includes("充沛"));
   assert.match(overview.find((el) => el.options.cls === "time-list-life-combined-svg").innerHTML, /viewBox="0 0 320 122"/);
-  assert.equal(overview.find((el) => el.options.text?.startsWith("连续打卡")), undefined);
+  assert.equal(overview.find((el) => el.options.text?.startsWith("连续记录")), undefined);
   const calendar = root.find((el) => el.options.cls === "time-list-life-calendar-chart");
-  assert.equal(calendar.find((el) => el.options.cls === "time-list-life-chart-note time-list-life-calendar-streak").options.text, "连续打卡 1 天");
+  assert.equal(calendar.find((el) => el.options.cls === "time-list-life-chart-note time-list-life-calendar-streak").options.text, "连续记录 1 天");
   assert.equal(calendar.find((el) => /^已记录\s+\d/.test(el.options.text || "")), undefined);
   assert.equal(root.find((el) => el.options.attr?.["aria-label"] === "概览图表"), undefined);
   assert.equal(root.find((el) => el.options.text === "情绪出现天数"), undefined);

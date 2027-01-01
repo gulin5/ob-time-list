@@ -1914,7 +1914,7 @@ class DailyTimeListPlugin extends Plugin {
     const calendar = panel.createDiv({ cls: "time-list-life-calendar-chart" });
     const head = calendar.createDiv({ cls: "time-list-life-subhead" });
     head.createEl("strong", { text: "打卡日历" });
-    head.createSpan({ cls: "time-list-life-chart-note time-list-life-calendar-streak", text: `连续打卡 ${streak} 天` });
+    head.createSpan({ cls: "time-list-life-chart-note time-list-life-calendar-streak", text: `连续记录 ${streak} 天` });
     const grid = calendar.createDiv({ cls: "time-list-life-calendar-grid", attr: { role: "group", "aria-label": "点击日期查看或补记" } });
     for (const weekday of WEEKDAY_SHORT) grid.createSpan({ cls: "time-list-life-weekday", text: weekday, attr: { "aria-hidden": "true" } });
     const offset = (parseDateKey(days[0].date).getDay() + 6) % 7;
@@ -1999,7 +1999,7 @@ class DailyTimeListPlugin extends Plugin {
     const heading = chart.createDiv({ cls: "time-list-life-combined-heading" });
     heading.createEl("strong", { text: "作息与精力" });
     const legend = heading.createDiv({ cls: "time-list-life-combined-legend" });
-    for (const [key, label] of [["sleep", "入睡"], ["wake", "起床"], ["energy", "精力"]]) {
+    for (const [key, label] of [["sleep", "昨晚入睡"], ["wake", "起床"], ["energy", "精力"]]) {
       const item = legend.createSpan({ cls: "time-list-life-combined-key time-list-life-combined-" + key });
       item.createSpan({ cls: "time-list-life-combined-swatch", attr: { "aria-hidden": "true" } });
       item.createSpan({ text: label });
