@@ -618,3 +618,24 @@ test("保存修改失败仍保留旧列表、总结与编辑草稿", async () =>
   assert.match(day.error,/写入失败/);
   assert.equal(model.readRecords(fixture.content())[0].minutes,60);
 });
+
+test("运动详情按配置表单顺序显示，历史指标不丢失且不修改存储顺序", () => {
+  const preset = {tags:["腿部","胸部"],fields:[
+    {name:"项目",scope:"按内容"},{name:"组数",scope:"按内容"},
+    {name:"次数",scope:"按内容"},{name:"重量",scope:"按内容"},
+    {name:"距离",scope:"本次"},
+  ]};
+  const record={id:"gym",project:"健身",minutes:60,content:"",details:"",tags:["胸部","腿部"],
+    measurements:[
+      {name:"腿部 · 次数",value:15,unit:"次"},{name:"腿部 · 组数",value:4,unit:"组"},
+      {name:"腿部 · 重量",value:19,unit:"kg"},{name:"腿部 · 项目",value:4,unit:"项"},
+      {name:"胸部 · 重量",value:10,unit:"kg"},{name:"胸部 · 项目",value:2,unit:"项"},
+      {name:"腿部 · 旧指标",value:6,unit:""},{name:"距离",value:4000,unit:"米"},
+    ]};
+  const original=JSON.stringify(record), markdown=model.writeRecords("",[record]);
+  const details=model.detailLines(model.readRecords(markdown)[0],preset);
+  assert.deepEqual(details,["腿部 · 项目 4 项 · 4 组 · 次数 15 次 · 19 kg · 旧指标 6","胸部 · 项目 2 项 · 10 kg","距离 4000 米"]);
+  model.detailLines(record,preset);
+  assert.equal(JSON.stringify(record),original);
+  assert.equal(model.writeRecords("",[record]),markdown);
+});

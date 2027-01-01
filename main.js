@@ -1169,7 +1169,7 @@ class DailyTimeListPlugin extends Plugin {
       const row = box.createDiv({ cls: "time-list-review-exercise-row" });
       const copy = row.createDiv({ cls: "time-list-review-exercise-copy" });
       copy.createEl("strong", { text: record.project });
-      const details = exerciseModel.detailLines(record);
+      const details = exerciseModel.detailLines(record, this.exerciseConfig?.presets?.[record.project]);
       if (details.length) copy.createDiv({ cls: "time-list-review-exercise-detail", text: details.join("；") });
       row.createSpan({ cls: "time-list-review-row-value", text: formatMinutes(record.minutes) });
     }
@@ -6550,14 +6550,27 @@ function escapeText(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_{}\[\]()#+.!|~-])/g, "\\$1");
 }
 // Summaries group measurements by their selected training option rather than repeating it.
-function detailLines(record) {
+function detailLines(record, preset) {
   const groups = new Map();
   const get = (name) => { if (!groups.has(name)) groups.set(name, []); return groups.get(name); };
   const equivalent = (a,b) => a===b || ["走路","步行"].includes(a) && ["走路","步行"].includes(b);
   const add = (name, text) => { if (text && !get(name).includes(text)) get(name).push(text); };
-  for (const tag of record.tags || []) get(tag);
+  const tags = record.tags || [];
+  const configuredTags = (preset?.tags || []).filter(tag => tags.includes(tag));
+  const orderedTags = [...new Set([...configuredTags, ...tags])];
+  for (const tag of orderedTags) get(tag);
   const measureText = (name,value,unit) => ["重量","组数"].includes(name) && unit ? value+" "+unit : name+" "+value+(unit?" "+unit:"");
-  for (const item of record.measurements || []) {
+  // Use the form's configured field order for display only. The canonical
+  // stored order/signature remains unchanged, and retired fields stay visible.
+  const scoped = (preset?.fields || []).filter(field => field.scope === "按内容");
+  const session = (preset?.fields || []).filter(field => field.scope === "本次");
+  const fieldOrder = new Map([
+    ...orderedTags.flatMap(tag => scoped.map(field => tag + " · " + field.name)),
+    ...session.map(field => field.name),
+  ].map((name,index) => [name,index]));
+  const measurements = [...(record.measurements || [])].sort((a,b) =>
+    (fieldOrder.get(a.name) ?? Infinity) - (fieldOrder.get(b.name) ?? Infinity));
+  for (const item of measurements) {
     if (item.value === undefined) continue;
     const split = item.name.indexOf(" · ");
     const name = split >= 0 ? item.name.slice(0,split) : "";
@@ -7152,7 +7165,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
     rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.hour?record.hour+"时 · ":""}${record.minutes} 分钟` });
     const remark = combinedRemark(record);
     if (remark) row.createEl("p", { text: remark });
-    for (const text of model.detailLines(record)) row.createEl("p", { text });
+    for (const text of model.detailLines(record, configured?.presets?.[record.project])) row.createEl("p", { text });
     const buttons = row.createDiv({ cls: "time-list-exercise-actions" });
     const edit = buttons.createEl("button", { text: "编辑", attr: { type: "button" } });
     edit.disabled = Boolean(day.saving);

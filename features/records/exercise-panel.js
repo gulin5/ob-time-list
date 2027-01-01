@@ -257,7 +257,7 @@ function renderExercisePanel(parent, plugin, iconButton) {
     rowHead.createSpan({ cls: "time-list-exercise-record-duration", text: `${record.hour?record.hour+"时 · ":""}${record.minutes} 分钟` });
     const remark = combinedRemark(record);
     if (remark) row.createEl("p", { text: remark });
-    for (const text of model.detailLines(record)) row.createEl("p", { text });
+    for (const text of model.detailLines(record, configured?.presets?.[record.project])) row.createEl("p", { text });
     const buttons = row.createDiv({ cls: "time-list-exercise-actions" });
     const edit = buttons.createEl("button", { text: "编辑", attr: { type: "button" } });
     edit.disabled = Boolean(day.saving);
