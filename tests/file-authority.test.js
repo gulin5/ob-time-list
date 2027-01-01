@@ -490,7 +490,12 @@ test("月历运动和消费读取历史文件，不依赖记录面板，月份�
   const expenseGrid=spent.all(el=>el.props.cls?.includes("time-list-record-month-grid"))[0];
   assert.equal(expenseGrid.children.length,36);
   assert.ok(spent.all(el => el.props.text === "¥21.00").length);
-  assert.ok(spent.all(el => el.props.text === "¥20.00").length);
+  for (const amount of ["¥20.00", "¥1.00"]) {
+    const money=spent.all(el=>el.props.cls==="time-list-calendar-money"&&el.props.attr.title===amount)[0];
+    assert.ok(money);
+    assert.equal(money.children.map(el=>el.props.text).join(""),amount);
+    assert.equal(money.children[1].props.cls,"time-list-calendar-money-fraction");
+  }
   assert.equal(spent.all(el => el.props.text === "私人消费细节").length, 0);
   assert.equal(spent.all(el => el.props.attr?.["aria-label"] === "切换到时间线").length, 0);
   const blank = spent.all(el => el.props.attr?.["data-date"] === third)[0];
@@ -854,4 +859,32 @@ test("每日小事直接刷新配置文件，漏掉移动端修改事件仍能�
   assert.equal(fullReloads, 0);
   assert.equal(env.files.get(dailyPath), note);
   assert.deepEqual(plain(p.getLifeRecord(date).checkins), ["写日记"]);
+});
+
+test("消费月历窄格金额整数与缩小的小数同一行，较大金额保留完整数值",async()=>{
+ const env=await ready(setup({})),p=env.plugin;
+ const day1="2026-12-01",day2="2026-12-02",day3="2026-12-03";
+ p.summaryMonth="2026-12";
+ p.getCalendarRecordDay=date=>date===day1?{amount:2280,worth:1280,regret:0}:date===day2?{amount:0,worth:0,regret:0}:date===day3?{amount:123456789,worth:0,regret:0}:{amount:null};
+ class Element{
+  constructor(props={}){this.props=props;this.children=[];this.events={};}
+  createEl(tag,props){const el=new Element(props);this.children.push(el);return el;}
+  createDiv(props){return this.createEl("div",props);}createSpan(props){return this.createEl("span",props);}
+  addClass(){}addEventListener(name,fn){this.events[name]=fn;}
+  all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+ }
+ const root=new Element();p.renderRecordMonth(root,"expenses");
+ const amounts=["¥22.80","¥0.00","¥1234567.89","¥12.80"];
+ let prev=0;
+ for(const value of amounts){
+  const el=root.all(el=>el.props.cls==="time-list-calendar-money"&&el.props.attr.title===value)[0];
+  assert.ok(el,value);assert.equal(el.children.map(c=>c.props.text).join(""),value);
+  const unit=Number(el.props.attr.style.split(":")[1]);assert.ok(unit>0);
+  if(value==="¥22.80") prev=unit;
+  if(value==="¥1234567.89") assert.ok(unit>prev);
+ }
+ const css=fs.readFileSync(path.join(__dirname,"../styles.css"),"utf8");
+ assert.match(css,/\.time-list-record-month-value\.is-money\s*\{[^}]*white-space:nowrap/);
+ assert.match(css,/\.time-list-calendar-money-fraction\s*\{[^}]*font-size:\.72em/);
+ assert.match(css,/\.time-list-calendar-money\s*\{[^}]*100cqi/);
 });

@@ -2746,6 +2746,18 @@ class DailyTimeListPlugin extends Plugin {
     const valid = currentDays.filter((day) => !day.error && (isExpense ? day.amount !== null : day.minutes > 0));
     const total = valid.reduce((sum, day) => sum + (isExpense ? day.amount : day.minutes), 0);
     const money = (cents) => "¥" + expenseModel.formatCents(cents);
+    const renderAmount = (parent, value) => {
+      const [whole, fraction] = value.split(".");
+      // Conservative width budget in em, including the reduced decimal suffix.
+      // The calendar cell itself is the inline-size container.
+      const units = (whole.length * .76 + (fraction === undefined ? 0 : .72 * (fraction.length * .76 + .45))).toFixed(2);
+      const amount = parent.createSpan({ cls: "time-list-calendar-money", attr: { title: value, style: "--money-width:" + units }, ...(fraction === undefined ? { text: whole } : {}) });
+      if (fraction !== undefined) {
+        amount.createSpan({ cls: "time-list-calendar-money-whole", text: whole });
+        amount.createSpan({ cls: "time-list-calendar-money-fraction", text: "." + fraction });
+      }
+      return amount;
+    };
     const amountInvalid = isExpense && !Number.isSafeInteger(total);
     const header = card.createDiv({ cls: "time-list-record-month-total" });
     header.createSpan({ text: isExpense ? "本月消费" : "本月运动" });
@@ -2769,14 +2781,17 @@ class DailyTimeListPlugin extends Plugin {
       const dateLabel=cell.createDiv({ cls: "time-list-calendar-date"+(bowelCount||budget?" time-list-calendar-date-with-icon":""), text: String(Number(date.slice(8))) });
       if(bowelCount)dateLabel.createSpan({cls:"time-list-calendar-bowel-icon",text:"💩",attr:{title:"排便 "+bowelCount+" 次","aria-label":"排便 "+bowelCount+" 次"}});
       if(budget){const status=dateLabel.createSpan({cls:"time-list-calendar-budget-icon"+(budget.over?" is-over":""),attr:{title:budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内","aria-label":budget.over?"超预算":"预算内"}});appendInlineIcon(status,budget.over?"frown":"piggy-bank");}
-      if (value) cell.createDiv({ cls: "time-list-record-month-value" + (day.error ? " is-error" : ""), text: value });
+      if (value && isExpense && !day.error) {
+        const price = cell.createDiv({ cls: "time-list-record-month-value is-money" });
+        renderAmount(price, value);
+      } else if (value) cell.createDiv({ cls: "time-list-record-month-value" + (day.error ? " is-error" : ""), text: value });
       if(isExpense && date<=todayKey()){
         for(const [review,label,icon] of [["worth","值得","heart"],["regret","不值得","heart-crack"]]){
           if(!(day[review]>0))continue;
           const amount=money(day[review]).replace(/\.00$/,"");
           const button=cell.createEl("button",{cls:"time-list-calendar-review is-"+review,attr:{type:"button",title:label+" "+money(day[review])+" · 点击查看当天消费","aria-label":"查看 "+date+" "+label+"的消费 "+money(day[review])}});
           appendInlineIcon(button,icon);
-          button.createSpan({text:amount});
+          renderAmount(button, amount);
           button.addEventListener("click",()=>{
             const folder=this.settings.dailyFolder;
             if(!this.expenseUI||this.expenseUI.folder!==folder)this.expenseUI={folder,date,days:new Map()};

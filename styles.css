@@ -2187,7 +2187,7 @@
 .time-list-record-month-total strong { color:var(--text-normal); font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
 .time-list-record-month-warning { flex-basis:100%; color:var(--text-error); font-size:10px; }
 .time-list-record-month-grid .time-list-record-month-cell { min-width:0; padding:5px 3px; align-items:center; gap:3px; text-align:center; }
-.time-list-record-month-grid.is-expense .time-list-record-month-cell { min-height:55px; }
+.time-list-record-month-grid.is-expense .time-list-record-month-cell { min-height:55px; padding-inline:2px; container-type:inline-size; }
 .time-list-record-month-grid.is-exercise .time-list-record-month-cell { min-height:72px; }
 .time-list-record-month-grid.is-exercise .time-list-record-month-cell.is-menstruating { background-color:rgba(222,145,166,.23); }
 .time-list-life-section button.time-list-life-period-toggle { display:inline-flex; align-items:center; justify-content:center; width:26px; height:24px; min-width:26px; min-height:24px; padding:0; border:0; background:transparent; box-shadow:none; color:var(--text-muted); }
@@ -2198,6 +2198,11 @@
 .time-list-record-month-cell .time-list-calendar-date { line-height:1.25; }
 .time-list-record-month-value { max-width:100%; color:var(--text-normal); line-height:1.25; font-size:10px; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .time-list-record-month-grid.is-expense .time-list-record-month-value { color:color-mix(in srgb,#ad865a 75%,var(--text-normal)); }
+.time-list-record-month-value.is-money { width:100%; white-space:nowrap; overflow-wrap:normal; word-break:normal; }
+.time-list-calendar-money { display:inline-block; font-variant-numeric:tabular-nums; white-space:nowrap; overflow-wrap:normal; word-break:normal; font-size:10px; font-size:min(10px,calc(100cqi / var(--money-width))); line-height:1.2; }
+.time-list-calendar-money-fraction { font-size:.72em; white-space:nowrap; }
+.time-list-root button.time-list-calendar-review .time-list-calendar-money { flex:none; font-size:9px; font-size:min(9px,calc(max(0px,100cqi - 12px) / var(--money-width))); }
+.time-list-root button.time-list-calendar-review svg { flex-shrink:0; }
 .time-list-record-month-value.is-error { color:var(--text-error); font-size:9px; }
 .time-list-root button.time-list-calendar-review { display:flex; align-items:center; justify-content:center; gap:2px; min-width:0; width:100%; height:auto; min-height:0; padding:1px 0; border:0; border-radius:0; box-shadow:none; background:transparent; font-size:9px; font-weight:500; font-variant-numeric:tabular-nums; line-height:1.15; white-space:normal; overflow-wrap:anywhere; }
 .time-list-root button.time-list-calendar-review svg { width:10px; height:10px; stroke-width:1.8; }
