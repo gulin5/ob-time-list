@@ -115,7 +115,7 @@ function setup() {
     listDailyFolderMarkdownFiles: () => [],
     findDailyNoteFile: () => ({}),
     app: { vault: { read: async () => markdown } },
-    async mutateDailyNote(date, update) { if (fail) throw new Error("模拟写入失败"); markdown = update(markdown); },
+    async mutateDailyNote(date, update, create, onWritten) { if (fail) throw new Error("模拟写入失败"); markdown = update(markdown); onWritten?.(); },
   };
   return { plugin, content: () => markdown, fail: () => { fail = true; } };
 }
@@ -598,4 +598,23 @@ test("运动小时可选、Markdown 往返，外部修改时间触发冲突且�
  assert.match(markdown,/运动时间：18时/);assert.deepEqual(model.readRecords(markdown),[timed,old]);
  const changed=markdown.replace("运动时间：18时","运动时间：19时");assert.equal(model.readRecords(changed)[0].hour,"19");assert.throws(()=>model.changeRecord(changed,timed,timed),/外部修改/);
  assert.equal(options.template(timed).hour,undefined);assert.throws(()=>model.writeRecords("",[{...timed,hour:"24"}]),/时间/);
+});
+
+test("保存修改失败仍保留旧列表、总结与编辑草稿", async () => {
+  const fixture=setup(),p=fixture.plugin,record=training();
+  await p.mutateDailyNote("",markdown=>model.writeRecords(markdown,[record]));
+  render(p);await settle();
+  p.summaryExercise={date:p.exerciseUI.date,records:[record]};
+  render(p).find(el=>el.options.text==="编辑").events.click();
+  const day=p.exerciseUI.days.get(p.exerciseUI.date);
+  day.draft.minutes="90";
+  fixture.fail();
+  render(p).find(el=>el.tag==="form").events.submit({preventDefault(){}});
+  await settle();
+  assert.equal(day.records[0].minutes,60);
+  assert.equal(p.summaryExercise.records[0].minutes,60);
+  assert.equal(day.base.id,record.id);
+  assert.equal(day.draft.minutes,"90");
+  assert.match(day.error,/写入失败/);
+  assert.equal(model.readRecords(fixture.content())[0].minutes,60);
 });

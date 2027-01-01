@@ -66,13 +66,31 @@ async function save(plugin, ui, day, date, remove = false, record = null) {
     day.saving = true;
     day.error = "";
     plugin.render();
-    let savedRecords;
+    let savedSnapshot;
+    const base = record || day.base;
     await plugin.mutateDailyNote(date, (markdown) => {
-      const nextMarkdown = model.changeRecord(markdown, next, record || day.base, remove);
-      savedRecords = model.readRecords(nextMarkdown);
+      const nextMarkdown = model.changeRecord(markdown, next, base, remove);
+      savedSnapshot = { records: model.readRecords(nextMarkdown) };
+      try { savedSnapshot.activity = activity.read(nextMarkdown); }
+      catch (error) { savedSnapshot.activityError = error.message; }
       return nextMarkdown;
-    }, !remove);
-    day.records = savedRecords;
+    }, !remove, () => {
+      // The write has succeeded. All views must see the committed day without
+      // waiting for a full history scan or an unrelated shortcut-template save.
+      if (ui.folder !== plugin.settings.dailyFolder) return;
+      day.records = savedSnapshot.records;
+      (plugin.exerciseSnapshots ||= new Map()).set(date, savedSnapshot);
+      if (date === localDate()) plugin.summaryExercise = { date, ...savedSnapshot };
+      activity.sync(day, savedSnapshot.activity, savedSnapshot.activityError);
+      if (!remove || day.base?.id === next.id) {
+        day.draft = {}; day.base = null; day.customMinutesOpen = false; day.notesOpen = undefined;
+      }
+      day.projectDrafts = Object.create(null);
+      day.confirmDelete = null;
+      day.message = "";
+      plugin.render();
+      plugin.notifyRecord?.(remove ? "已删除" : "已记录");
+    });
     let templateWarning = "";
     if (!remove && day.rememberTemplate !== false && typeof plugin.savePluginData === "function") {
       const previous = plugin.settings.exerciseTemplates;
@@ -80,11 +98,7 @@ async function save(plugin, ui, day, date, remove = false, record = null) {
       try { await plugin.savePluginData(); }
       catch { plugin.settings.exerciseTemplates = previous; templateWarning = "；但快捷模板未保存，可稍后重试"; }
     }
-    if (!remove || day.base?.id === next.id) { day.draft = {}; day.base = null; }
-    day.projectDrafts = Object.create(null);
-    day.confirmDelete = null;
     day.message = templateWarning ? "训练已保存，但快捷模板未保存，可稍后重试" : "";
-    plugin.notifyRecord?.(remove ? "已删除" : "已记录");
   } catch (error) { day.error = error.message; }
   finally { day.saving = false; plugin.render(); }
 }

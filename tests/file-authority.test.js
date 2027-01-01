@@ -16,6 +16,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
+module.exports.prototype.renderRecordsForTest = function(root) { exercisePanel.renderExercisePanel(root, this); };
 module.exports.helpers = { normalizeTask, parseDailyNoteTasks, replaceDailyNoteTaskBlock, buildLifeRecordBlock,
   replaceLifeRecordBlock, parseLifeRecordBlock, replaceDiaryRecordBlock, parseDiaryRecordBlock,
   parseDailyRuntime, replaceDailyRuntime, buildLifeSummary, todayKey, shiftDateKey };`, context);
@@ -640,4 +641,61 @@ test("连续保存仅重读改变的日记，同时手动刷新及外部事件�
   await new Promise(r=>setTimeout(r,200)); await p.fileOperationQueue;
   assert.ok(reads.includes(oldPath));
   reads.length=0; await p.refreshToday(false); assert.ok(reads.includes(oldPath)); assert.ok(reads.includes(dailyPath));
+});
+
+test("编辑已保存的运动后，文件写入成功即同步列表、总结与时间线，不必等待全量刷新", async () => {
+  const ex = require("../features/records/exercise-model");
+  const configPath = "Daily/daily exercise.md";
+  const config = "## 常用运动\n- 健身\n- 日常\n\n## 健身\n- 内容：腿部\n- 字段：项目 | 计数 | 项 | 按内容\n- 字段：组数 | 计数 | 组 | 按内容\n- 字段：次数 | 计数 | 次 | 按内容\n- 字段：重量 | 数值 | kg | 按内容\n";
+  const daily = {id:"walk",project:"日常",minutes:10,hour:"08",content:"",details:"",tags:["爬坡"],measurements:[{name:"爬坡 · 距离",value:4000,unit:"米"}]};
+  const gym = {id:"gym",project:"健身",minutes:60,content:"",details:"",tags:["腿部"],measurements:[{name:"腿部 · 重量",value:19,unit:"kg"},{name:"腿部 · 组数",value:4,unit:"组"},{name:"腿部 · 次数",value:15,unit:"次"},{name:"腿部 · 项目",value:4,unit:"项"}]};
+  const env = await ready(setup({[dailyPath]:ex.writeRecords("# 日记\n",[daily,gym]),[configPath]:config}, {storageVersion:2,settings:{dailyFolder:"Daily",exerciseConfigFile:configPath}}));
+  const p = env.plugin;
+  // Use the bundled UI, not a direct model-only write.
+  class Element {
+    constructor(tag="div",props={}) { this.tag=tag;this.props=props;this.children=[];this.events={};this.value=props.attr?.value||""; }
+    createEl(tag,props) { const child=new Element(tag,props);this.children.push(child);return child; }
+    createDiv(props){return this.createEl("div",props);} createSpan(props){return this.createEl("span",props);}
+    setAttribute(name,value){(this.props.attr||={})[name]=value;} setText(text){this.props.text=text;}
+    addEventListener(name,fn){this.events[name]=fn;} addClass(){}
+    all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+  }
+  const render=()=>{const root=new Element();p.renderRecordsForTest(root);return root;};
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  render();await settle();
+  let root=render();
+  root.all(el=>el.props.text==="编辑")[1].events.click();
+  root=render();
+  const weight=root.all(el=>el.props.attr?.["aria-label"]==="腿部 · 重量")[0];
+  weight.value="25";weight.events.input();
+  const minutes=root.all(el=>el.props.attr?.["aria-label"]==="训练时长")[0];
+  minutes.value="45";minutes.events.change();
+  root=render();
+  root.all(el=>el.props.attr?.["aria-label"]==="运动时间 09时")[0].events.click();
+  const reload=p.reloadFileState.bind(p);
+  let release, started;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const entered=new Promise(resolve=>{started=resolve;});
+  p.reloadFileState=async (...args)=>{started();await gate;return reload(...args);};
+  root.all(el=>el.tag==="form")[0].events.submit({preventDefault(){}});
+  await entered;
+  try {
+    const written=ex.readRecords(env.files.get(dailyPath));
+    assert.equal(written[1].minutes,45);
+    assert.equal(written[1].measurements.find(item=>item.name==="腿部 · 重量").value,25);
+    assert.equal(written[1].hour,"09");
+    assert.deepEqual(written[0],daily);
+    const day=p.exerciseUI.days.get(date);
+    assert.equal(day.records[1].minutes,45);
+    assert.equal(day.base,null);
+    assert.equal(p.summaryExercise.records[1].minutes,45);
+    assert.equal(p.getCalendarRecordDay(date,"exercise").minutes,55);
+    assert.equal(p.buildDailyTrajectory(date).timed.find(item=>item.target==="gym").time,"09:00");
+    const view=render();
+    assert.ok(view.all(el=>el.props.text==="2 次 · 55 分钟").length);
+    const review=new Element();p.renderSummaryExercise(review,p.getLifeRecord(date),p.summaryExercise);
+    assert.ok(review.all(el=>el.props.text?.includes("25 kg")).length);
+  } finally { release();await p.fileOperationQueue;await settle(); }
+  assert.equal(p.summaryExercise.records[1].minutes,45);
+  assert.equal(p.exerciseUI.days.get(date).saving,false);
 });
