@@ -550,7 +550,7 @@ test("运动饮食分析与消费分析独立切换，保留学习时间线和�
  const marked=root.all(el=>el.props.cls==="time-list-calendar-bowel-icon");assert.equal(marked.length,1);assert.equal(marked[0].props.text,"💩");assert.equal(marked[0].props.attr.title,"排便 2 次");
  const menstrual=root.all(el=>el.props.cls?.split(" ").includes("is-menstruating"));assert.equal(menstrual.length,1);assert.equal(menstrual[0].props.attr["data-date"],day);assert.ok(menstrual[0].all(el=>el.props.cls==="time-list-calendar-bowel-icon").length);
  assert.ok(label(root,"切换到分析"));label(root,"切换到分析").events.click();
- root=view();assert.ok(label(root,"切换到月历"));assert.ok(has(root,"运动概览"));assert.ok(has(root,"饮食概览"));assert.ok(!has(root,"每日运动时长"));assert.ok(!has(root,"饮食来源"));assert.ok(label(root,"均衡 100%"));assert.ok(has(root,"食物类别"));assert.ok(!has(root,"已识别 1 / 2 条食物记录，含加餐"));assert.ok(!has(root,"1 条内容未识别，不推测其中的食材。"));assert.ok(has(root,"每日饮水量"));assert.ok(!has(root,"排便统计"));
+ root=view();assert.ok(label(root,"切换到月历"));assert.ok(has(root,"运动概览"));assert.ok(has(root,"饮食概览"));assert.ok(!has(root,"每日运动时长"));assert.ok(!has(root,"饮食来源"));assert.ok(label(root,"均衡 100%"));assert.ok(has(root,"食物类别 · 频次占比"));assert.ok(!has(root,"已识别 1 / 2 条食物记录，含加餐"));assert.ok(!has(root,"1 条内容未识别，不推测其中的食材。"));assert.ok(has(root,"每日饮水量"));assert.ok(!has(root,"排便统计"));
  assert.ok(has(root,"40m"));assert.equal(root.all(el=>el.props.cls==="time-list-record-analysis-ring-disc").length,1);const sportChart=root.all(el=>el.props.cls==="time-list-record-analysis-sport-chart")[0];assert.match(sportChart.innerHTML,/2026-11-03 · 40m/);assert.match(sportChart.innerHTML,/data-sport-index="2"/);assert.match(sportChart.innerHTML,/time-list-sport-selected-label" visibility="hidden"/);assert.ok(!has(root,"点击柱子查看当天时长"));assert.equal((sportChart.innerHTML.match(/data-sport-index=/g)||[]).length,1);assert.ok(has(root,"自己做饭"));assert.ok(has(root,"100 kcal"));const waterChart=root.all(el=>el.props.cls==="time-list-record-analysis-water-line")[0];assert.match(waterChart.innerHTML,/2026-11-03 · 200 mL/);assert.match(waterChart.innerHTML,/data-water-index="2"/);assert.equal((waterChart.innerHTML.match(/data-water-index=/g)||[]).length,1);assert.ok(root.all(el=>el.props.attr?.role==="progressbar"&&el.props.attr["aria-label"]==="奶类").length===1);assert.ok(!has(root,"牛奶"));assert.ok(!has(root,"鸡蛋"));assert.ok(!has(root,"黑麦面包"));assert.ok(!has(root,"不公开"));
  p.calendarMetric="expenses";root=view();assert.equal(root.all(el=>el.props.cls==="time-list-calendar-bowel-icon").length,0);assert.equal(root.all(el=>el.props.cls?.split(" ").includes("is-menstruating")).length,0);assert.ok(!has(root,"消费分类"));label(root,"切换到分析").events.click();
  root=view();assert.ok(has(root,"消费分类"));assert.ok(has(root,"每日消费趋势"));
@@ -740,7 +740,7 @@ test("饮食概览表情来自均衡评价，食物类别只显示占比，铅�
  const before=env.files.get(dailyPath);p.summaryMonth=date.slice(0,7);
  const root=new Element();p.renderRecordAnalysis(root,"exercise");
  const heading=root.all(el=>el.props.cls==="time-list-food-category-heading")[0];
- assert.ok(heading);assert.equal(heading.children[0].props.text,"食物类别");
+ assert.ok(heading);assert.equal(heading.children[0].props.text,"食物类别 · 频次占比");
  assert.equal(heading.children[1].props.cls,"time-list-food-quality-face is-balanced");
  assert.equal(root.all(el=>el.props.cls==="time-list-food-quality-face is-balanced").length,1);
  const center=root.all(el=>el.props.cls==="time-list-record-analysis-ring-center")[0];
