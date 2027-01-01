@@ -4,9 +4,14 @@ function fieldName(spec, tag = "") {
   return tag ? `${tag} · ${spec.name}` : spec.name;
 }
 
+function applies(spec, tags) {
+  return !spec.applicableTags?.length || tags.some(tag => spec.applicableTags.includes(tag));
+}
 function configuredFields(preset, tags) {
   return (preset.fields || []).flatMap((spec) => {
-    const selections = spec.scope === "按内容" ? tags : [""];
+    const selections = spec.scope === "按内容"
+      ? tags.filter(tag => applies(spec, [tag]))
+      : applies(spec, tags) ? [""] : [];
     return selections.map((tag) => ({ ...spec, tag, name: fieldName(spec, tag) }));
   });
 }
@@ -43,10 +48,14 @@ function render(parent, day, preset, rerender, editContent) {
   for (const tag of availableTags) {
     const active = Boolean(draft.tags?.includes(tag));
     button(chips, tag, () => {
-      draft.tags = active ? draft.tags.filter((item) => item !== tag) : [...(draft.tags || []), tag];
+      const before = draft.tags || [];
+      draft.tags = active ? before.filter((item) => item !== tag) : [...before, tag];
       if (active) {
-        const removedFields = new Set(preset.fields.filter((spec) => spec.scope === "按内容").map((spec) => fieldName(spec, tag)));
-        draft.measurements = (draft.measurements || []).filter((item) => !removedFields.has(item.name));
+        const retained = new Set(configuredFields(preset, draft.tags).map(spec => spec.name));
+        const removed = new Set(configuredFields(preset, before).filter(spec => !retained.has(spec.name)).map(spec => spec.name));
+        // Explicitly removing a tag also removes its historical tag-specific data.
+        // Unrelated edits never remove historical fields hidden by a config change.
+        draft.measurements = (draft.measurements || []).filter(item => !removed.has(item.name) && !item.name.startsWith(tag + " · "));
       }
       rerender();
     }, active);
@@ -85,12 +94,14 @@ function render(parent, day, preset, rerender, editContent) {
   const scopedFields = preset.fields.filter((spec) => spec.scope === "按内容");
   if (scopedFields.length) {
     for (const tag of availableTags.filter((item) => draft.tags?.includes(item))) {
+      const matching = scopedFields.filter(spec => applies(spec, [tag]));
+      if (!matching.length) continue;
       const card = host.createDiv({ cls: "time-list-exercise-measurement-card" });
       card.createEl("strong", { cls: "time-list-exercise-measurement-heading", text: tag });
-      for (const spec of scopedFields) renderMeasurement(card, spec, tag);
+      for (const spec of matching) renderMeasurement(card, spec, tag);
     }
   }
-  const sessionFields = preset.fields.filter((spec) => spec.scope === "本次");
+  const sessionFields = preset.fields.filter((spec) => spec.scope === "本次" && applies(spec, draft.tags || []));
   if (sessionFields.length) {
     const card = host.createDiv({ cls: "time-list-exercise-measurement-card time-list-exercise-session-measurements" });
     for (const spec of sessionFields) renderMeasurement(card, spec);

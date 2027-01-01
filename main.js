@@ -6230,10 +6230,12 @@ function parse(markdown) {
       preset.fields ||= [];
       if (!field[2].trim()) continue;
       const parts = field[2].split("|").map((part) => part.trim());
-      const [name, type, unit = "", scope = "本次", display = ""] = parts;
-      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope) || parts.length > 5 || !["", "仅数值", "名称+数值"].includes(display)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容 | 仅数值或名称+数值（可选）`);
+      const [name, type, unit = "", scope = "本次", display = "", applicable = ""] = parts;
+      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope) || parts.length > 6 || !["", "仅数值", "名称+数值"].includes(display)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容 | 显示方式（可选） | 适用内容（可选）`);
+      const applicableTags = [...new Set(applicable.split(/[、，,]/).map(tag => tag.trim()).filter(Boolean))];
+      if (applicable && !applicableTags.length) throw new Error(`${section}的字段适用内容不能为空：${name}`);
       if (preset.fields.some((item) => item.name === name && item.scope === scope)) throw new Error(`${section}的字段重复：${name}`);
-      preset.fields.push({ name, type, unit, scope, ...(display ? { display } : {}) });
+      preset.fields.push({ name, type, unit, scope, ...(display ? { display } : {}), ...(applicableTags.length ? { applicableTags } : {}) });
       continue;
     }
     const list = field[2].split(/[、，,]/).map((part) => part.trim()).filter(Boolean);
@@ -6247,9 +6249,14 @@ function parse(markdown) {
   config.custom = config.custom.filter((name) => !config.common.includes(name));
   for (const name of [...config.common, ...config.custom]) {
     config.presets[name] ||= { tags: [], fields: [] };
-    const preset = config.presets[name];
+  }
+  for (const [name, preset] of Object.entries(config.presets)) {
     // Older configuration files may use 部位 instead of 内容. Keep the explicit list.
     if (!explicitContent.has(name) && preset.parts?.length) preset.tags = [...preset.parts];
+    for (const field of preset.fields) {
+      const unknown = (field.applicableTags || []).filter(tag => !preset.tags.includes(tag));
+      if (unknown.length) throw new Error(`${name}的字段「${field.name}」引用了未定义的适用内容：${unknown.join("、")}`);
+    }
   }
   return config;
 }
@@ -6794,9 +6801,14 @@ function fieldName(spec, tag = "") {
   return tag ? `${tag} · ${spec.name}` : spec.name;
 }
 
+function applies(spec, tags) {
+  return !spec.applicableTags?.length || tags.some(tag => spec.applicableTags.includes(tag));
+}
 function configuredFields(preset, tags) {
   return (preset.fields || []).flatMap((spec) => {
-    const selections = spec.scope === "按内容" ? tags : [""];
+    const selections = spec.scope === "按内容"
+      ? tags.filter(tag => applies(spec, [tag]))
+      : applies(spec, tags) ? [""] : [];
     return selections.map((tag) => ({ ...spec, tag, name: fieldName(spec, tag) }));
   });
 }
@@ -6833,10 +6845,14 @@ function render(parent, day, preset, rerender, editContent) {
   for (const tag of availableTags) {
     const active = Boolean(draft.tags?.includes(tag));
     button(chips, tag, () => {
-      draft.tags = active ? draft.tags.filter((item) => item !== tag) : [...(draft.tags || []), tag];
+      const before = draft.tags || [];
+      draft.tags = active ? before.filter((item) => item !== tag) : [...before, tag];
       if (active) {
-        const removedFields = new Set(preset.fields.filter((spec) => spec.scope === "按内容").map((spec) => fieldName(spec, tag)));
-        draft.measurements = (draft.measurements || []).filter((item) => !removedFields.has(item.name));
+        const retained = new Set(configuredFields(preset, draft.tags).map(spec => spec.name));
+        const removed = new Set(configuredFields(preset, before).filter(spec => !retained.has(spec.name)).map(spec => spec.name));
+        // Explicitly removing a tag also removes its historical tag-specific data.
+        // Unrelated edits never remove historical fields hidden by a config change.
+        draft.measurements = (draft.measurements || []).filter(item => !removed.has(item.name) && !item.name.startsWith(tag + " · "));
       }
       rerender();
     }, active);
@@ -6875,12 +6891,14 @@ function render(parent, day, preset, rerender, editContent) {
   const scopedFields = preset.fields.filter((spec) => spec.scope === "按内容");
   if (scopedFields.length) {
     for (const tag of availableTags.filter((item) => draft.tags?.includes(item))) {
+      const matching = scopedFields.filter(spec => applies(spec, [tag]));
+      if (!matching.length) continue;
       const card = host.createDiv({ cls: "time-list-exercise-measurement-card" });
       card.createEl("strong", { cls: "time-list-exercise-measurement-heading", text: tag });
-      for (const spec of scopedFields) renderMeasurement(card, spec, tag);
+      for (const spec of matching) renderMeasurement(card, spec, tag);
     }
   }
-  const sessionFields = preset.fields.filter((spec) => spec.scope === "本次");
+  const sessionFields = preset.fields.filter((spec) => spec.scope === "本次" && applies(spec, draft.tags || []));
   if (sessionFields.length) {
     const card = host.createDiv({ cls: "time-list-exercise-measurement-card time-list-exercise-session-measurements" });
     for (const spec of sessionFields) renderMeasurement(card, spec);

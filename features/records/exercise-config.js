@@ -35,10 +35,12 @@ function parse(markdown) {
       preset.fields ||= [];
       if (!field[2].trim()) continue;
       const parts = field[2].split("|").map((part) => part.trim());
-      const [name, type, unit = "", scope = "本次", display = ""] = parts;
-      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope) || parts.length > 5 || !["", "仅数值", "名称+数值"].includes(display)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容 | 仅数值或名称+数值（可选）`);
+      const [name, type, unit = "", scope = "本次", display = "", applicable = ""] = parts;
+      if (!name || !["计数", "数值"].includes(type) || !["本次", "按内容"].includes(scope) || parts.length > 6 || !["", "仅数值", "名称+数值"].includes(display)) throw new Error(`${section}的字段格式应为：名称 | 计数或数值 | 单位 | 本次或按内容 | 显示方式（可选） | 适用内容（可选）`);
+      const applicableTags = [...new Set(applicable.split(/[、，,]/).map(tag => tag.trim()).filter(Boolean))];
+      if (applicable && !applicableTags.length) throw new Error(`${section}的字段适用内容不能为空：${name}`);
       if (preset.fields.some((item) => item.name === name && item.scope === scope)) throw new Error(`${section}的字段重复：${name}`);
-      preset.fields.push({ name, type, unit, scope, ...(display ? { display } : {}) });
+      preset.fields.push({ name, type, unit, scope, ...(display ? { display } : {}), ...(applicableTags.length ? { applicableTags } : {}) });
       continue;
     }
     const list = field[2].split(/[、，,]/).map((part) => part.trim()).filter(Boolean);
@@ -52,9 +54,14 @@ function parse(markdown) {
   config.custom = config.custom.filter((name) => !config.common.includes(name));
   for (const name of [...config.common, ...config.custom]) {
     config.presets[name] ||= { tags: [], fields: [] };
-    const preset = config.presets[name];
+  }
+  for (const [name, preset] of Object.entries(config.presets)) {
     // Older configuration files may use 部位 instead of 内容. Keep the explicit list.
     if (!explicitContent.has(name) && preset.parts?.length) preset.tags = [...preset.parts];
+    for (const field of preset.fields) {
+      const unknown = (field.applicableTags || []).filter(tag => !preset.tags.includes(tag));
+      if (unknown.length) throw new Error(`${name}的字段「${field.name}」引用了未定义的适用内容：${unknown.join("、")}`);
+    }
   }
   return config;
 }

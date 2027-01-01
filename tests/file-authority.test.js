@@ -701,6 +701,47 @@ test("编辑已保存的运动后，文件写入成功即同步列表、总结�
   assert.equal(p.exerciseUI.days.get(date).saving,false);
 });
 
+test("适用内容字段只为对应训练显示，旧指标在编辑后仍保留且总结即时更新", async()=>{
+ const ex=require("../features/records/exercise-model");
+ const configPath="Daily/daily exercise.md";
+ const config=["## 常用运动","- 日常","## 日常","- 内容：走路、跑步、爬楼梯、爬坡","- 字段：距离 | 数值 | 米 | 按内容 | 名称+数值 | 走路、跑步、爬坡","- 字段：楼层 | 计数 | 层 | 按内容 | 仅数值 | 爬楼梯","- 字段：爬升 | 数值 | 米 | 按内容 | | 爬坡"].join("\n");
+ const old={id:"stairs-old",project:"日常",minutes:10,content:"",details:"",tags:["爬楼梯"],measurements:[{name:"爬楼梯 · 距离",value:84,unit:"米"}]};
+ const env=await ready(setup({[dailyPath]:ex.writeRecords("# 日记\n",[old]),[configPath]:config},{storageVersion:2,settings:{dailyFolder:"Daily",exerciseConfigFile:configPath}})),p=env.plugin;
+ class Element{
+  constructor(tag="div",props={}){this.tag=tag;this.props=props;this.children=[];this.events={};this.value=props.attr?.value||"";}
+  createEl(tag,props){const child=new Element(tag,props);this.children.push(child);return child;}
+  createDiv(props){return this.createEl("div",props);}createSpan(props){return this.createEl("span",props);}
+  setAttribute(name,value){(this.props.attr||={})[name]=value;}setText(text){this.props.text=text;}addEventListener(name,fn){this.events[name]=fn;}addClass(){}
+  all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+ }
+ const render=()=>{const root=new Element();p.renderRecordsForTest(root);return root;};
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ render();await settle();
+ let root=render(), query=name=>root.all(el=>el.tag==="input"&&el.props.attr?.["aria-label"]===name)[0];
+ root.all(el=>el.props.text==="编辑")[0].events.click();root=render();
+ assert.equal(query("爬楼梯 · 距离"),undefined);assert.ok(query("爬楼梯 · 楼层"));
+ query("爬楼梯 · 楼层").value="29";query("爬楼梯 · 楼层").events.input();
+ root.all(el=>el.tag==="form")[0].events.submit({preventDefault(){}});await p.fileOperationQueue;await settle();
+ let records=ex.readRecords(env.files.get(dailyPath));
+ assert.equal(records.length,1);
+ assert.deepEqual(records[0].measurements.map(m=>m.name).sort(),["爬楼梯 · 楼层","爬楼梯 · 距离"].sort());
+ assert.equal(records[0].measurements.find(m=>m.name==="爬楼梯 · 距离").value,84);
+ assert.equal(p.summaryExercise.records[0].measurements.find(m=>m.name==="爬楼梯 · 楼层").value,29);
+ const summary=new Element();p.renderSummaryExercise(summary,p.getLifeRecord(date),p.summaryExercise);
+ assert.ok(summary.all(el=>el.props.text==="爬楼梯 · 距离 84 米 · 29 层").length);
+ root=render();assert.ok(root.all(el=>el.props.text==="爬楼梯 · 距离 84 米 · 29 层").length);
+ root.all(el=>el.tag==="button"&&el.props.text==="日常")[0].events.click();root=render();
+ // The shortcut retains the content selection, never previous measured values.
+ assert.ok(query("爬楼梯 · 楼层"));assert.equal(query("爬楼梯 · 楼层").value,"");
+ assert.equal(query("爬楼梯 · 距离"),undefined);
+ query("爬楼梯 · 楼层").value="12";query("爬楼梯 · 楼层").events.input();
+ root.all(el=>el.tag==="form")[0].events.submit({preventDefault(){}});await p.fileOperationQueue;await settle();
+ records=ex.readRecords(env.files.get(dailyPath));
+ assert.equal(records.length,2);
+ assert.deepEqual(records[1].measurements,[{name:"爬楼梯 · 楼层",unit:"层",value:12}]);
+ assert.equal(records[0].measurements.find(m=>m.name==="爬楼梯 · 距离").value,84);
+ assert.equal(env.files.get(configPath),config);
+});
 test("营养库默认只读，不写日记；点击编辑才创建独立普通文档，已有文件永不覆盖",async()=>{
  const nutrition=require("../features/records/food-nutrition");
  const original="# 日记\n";
