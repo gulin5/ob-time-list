@@ -62,11 +62,12 @@ function aggregateFood(entries){
       groups.set(hit.label,row);
     }
   }
+  const words=[...new Set([...groups.values()].flatMap(row=>[...row.words.keys()]))];
   const categories=GROUPS.filter(([label])=>groups.has(label)).map(([label])=>{
     const row=groups.get(label);
     const examples=[...row.words].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,3).map(([word])=>word);
     return {label:row.label,color:row.color,value:row.value,examples};
   });
-  return {entries:entries.length,described,recognized,unclassified:described-recognized,missing:entries.length-described,categories};
+  return {entries:entries.length,described,recognized,unclassified:described-recognized,missing:entries.length-described,categories,words};
 }
 module.exports = { classifyFood, aggregateFood };

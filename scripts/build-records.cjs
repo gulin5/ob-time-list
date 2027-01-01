@@ -23,6 +23,8 @@ const modules = [
   ["expense-config", "expenseConfig"],
   ["expense-panel", "expensePanel"],
   ["food-classification", "foodClassification"],
+  ["food-nutrition-data", "foodNutritionData"],
+  ["food-nutrition", "foodNutrition"],
   ["record-analysis", "recordAnalysis"],
   ["panel", "recordsPanel"],
 ];

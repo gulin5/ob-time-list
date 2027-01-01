@@ -1,0 +1,35 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const n=require("../features/records/food-nutrition");
+test("小型 USDA 参考库保留明确生熟状态、数据来源和未知值",()=>{
+ const rows=n.defaults();
+ assert.equal(rows.length,99);
+ assert.ok(fs.statSync(path.join(__dirname,"../features/records/food-nutrition-data.js")).size<20000);
+ const broccoli=n.search(rows,"西兰花");
+ assert.equal(broccoli.length,2);
+ assert.match(broccoli[0].source,/FDC 170379 · Broccoli, raw/);
+ assert.match(broccoli[1].state,/水煮/);
+ assert.equal(broccoli[0].numbers[0],34);
+ assert.equal(broccoli[0].numbers[1],2.82);
+ assert.equal(broccoli[0].numbers[8],89.2);
+ assert.equal(n.search(rows,"米饭")[0].numbers[0],130);
+ assert.equal(n.search(rows,"米饭")[0].numbers[4],null);
+ assert.equal(n.search(rows,"牛奶（脱脂）").length,1);
+ assert.deepEqual(n.search(rows,"胡编菜名"),[]);
+ assert.equal(n.search(rows,"",["西兰花"])[0].name,"西兰花（生）");
+ assert.deepEqual(n.parse(n.template()),rows);
+});
+test("普通 Markdown 文件中可增加、修改、删除参考食物，允许未知与明确为零",()=>{
+ const rows=[{name:"测试食物",state:"熟",aliases:["测试别名"],numbers:[10,2,0,1,null,null,null,null,null,null,null],source:"示例来源"}];
+ const text=n.template(rows);
+ assert.deepEqual(n.parse(text),rows);
+ assert.equal(n.search(n.parse(text),"测试别名")[0].name,"测试食物");
+ assert.deepEqual(n.parse(n.template([])),[]);
+ assert.throws(()=>n.parse(text.replace("测试食物 | 熟","测试食物 | ")),/注明/);
+ assert.throws(()=>n.parse(text.replace("| 10 | 2 |","| 错误 | 2 |")),/数值/);
+ assert.throws(()=>n.parse(text.replace("| 10 | 2 |","| 10 | 200 |")),/范围/);
+ assert.throws(()=>n.parse(n.template([...rows,...rows])),/重复/);
+ assert.throws(()=>n.parse("a".repeat(1000001)),/过大/);
+});

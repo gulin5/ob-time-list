@@ -530,6 +530,7 @@ class DailyTimeListPlugin extends Plugin {
     await this.loadLifeCheckinOptions();
     await this.loadExerciseConfig();
     await this.loadExpenseConfig();
+    await this.loadFoodNutrition(reuseCache);
     const exerciseSnapshots = new Map();
     const expenseSnapshots = new Map();
     const happinessSnapshots = new Map();
@@ -604,6 +605,110 @@ class DailyTimeListPlugin extends Plugin {
   }
 
 
+
+  getFoodNutritionPath() {
+    const folder = normalizeFolderInput(this.settings.dailyFolder);
+    return folder ? normalizePath((folder === "/" ? "" : folder + "/") + "daily nutrition.md") : "";
+  }
+
+  async loadFoodNutrition(reuseCache = false) {
+    const path = this.getFoodNutritionPath();
+    const epoch = this.foodNutritionEpoch || 0;
+    this.foodNutritionRows = foodNutrition.defaults();
+    this.foodNutritionError = "";
+    try {
+      const file = path && this.app.vault.getAbstractFileByPath?.(path);
+      if (!file) { this.foodNutritionCache = null; return; }
+      if (file.extension !== "md") throw new Error("营养库必须是 Markdown 文件");
+      if (file.stat?.size > 1024 * 1024) throw new Error("营养库过大，请缩小至 1 MB 以内");
+      const signature = Number.isFinite(file.stat?.mtime) && Number.isFinite(file.stat?.size) ? file.stat.mtime + ":" + file.stat.size : null;
+      const cached = this.foodNutritionCache;
+      if (reuseCache && signature !== null && cached?.path === path && cached.signature === signature) {
+        this.foodNutritionRows = cached.rows;
+        return;
+      }
+      const text = await this.app.vault.read(file);
+      if (path !== this.getFoodNutritionPath()) return;
+      this.foodNutritionRows = foodNutrition.parse(text);
+      // Routine diary saves must not reread the unchanged nutrition document.
+      if (signature !== null && epoch === (this.foodNutritionEpoch || 0)) this.foodNutritionCache = { path, signature, rows: this.foodNutritionRows };
+      else this.foodNutritionCache = null;
+    } catch (error) {
+      this.foodNutritionCache = null;
+      this.foodNutritionError = error.message;
+    }
+  }
+
+  async openFoodNutrition() {
+    try {
+      const path = this.getFoodNutritionPath();
+      if (!path) throw new Error("请先设置日记文件夹");
+      const file = await this.queueFileOperation(async () => {
+        if (path !== this.getFoodNutritionPath()) throw new Error("日记文件夹已改变，请重新打开页面");
+        let file = this.app.vault.getAbstractFileByPath(path);
+        if (!file) {
+          const folder = path.split("/").slice(0, -1).join("/");
+          if (folder) await this.ensureFolderExists(folder);
+          // Only create the editable copy on an explicit click. Never replace an existing note.
+          file = await this.app.vault.create(path, foodNutrition.template());
+        }
+        if (file.extension !== "md") throw new Error("营养库必须是 Markdown 文件");
+        return file;
+      });
+      await this.app.workspace.getLeaf("tab").openFile(file);
+    } catch (error) { notice(error.message); }
+  }
+
+  renderFoodNutrition(parent, recordedWords = []) {
+    const rows = this.foodNutritionRows || foodNutrition.defaults();
+    const box = parent.createEl("details", { cls: "time-list-food-nutrition" });
+    box.createEl("summary", { text: "食物营养参考（每 100g）" });
+    let initialized = false;
+    const open = () => {
+      if (initialized || !box.open) return;
+      initialized = true;
+      const tools = box.createDiv({ cls: "time-list-food-nutrition-tools" });
+      const query = tools.createEl("input", { attr: { type: "search", placeholder: "搜索食物，如西兰花", "aria-label": "搜索食物营养" } });
+      const edit = tools.createEl("button", { text: "编辑营养库", attr: { type: "button" } });
+      edit.addEventListener("click", () => void this.openFoodNutrition());
+      const picker = box.createEl("select", { attr: { "aria-label": "选择食物营养参考" } });
+      const reference = box.createDiv({ cls: "time-list-food-nutrition-reference" });
+      const detail = row => {
+        reference.empty();
+        if (!row) {
+          reference.createDiv({ cls: "time-list-record-analysis-note", text: "请选择对应食物及生熟状态。没有匹配时不估算。" });
+          return;
+        }
+        reference.createEl("strong", { text: row.name + " · 每 100g 可食部" });
+        reference.createDiv({ cls: "time-list-record-analysis-note", text: row.state });
+        const grid = reference.createDiv({ cls: "time-list-food-nutrition-grid" });
+        foodNutrition.NUTRIENTS.forEach(([name,unit],i) => {
+          if (row.numbers[i] == null) return;
+          const cell = grid.createDiv();
+          cell.createSpan({ text: name });
+          cell.createEl("strong", { text: String(row.numbers[i]) + " " + unit });
+        });
+        if (row.numbers.some(number=>number==null)) reference.createDiv({ cls: "time-list-record-analysis-note", text: "未记录的营养素不按零处理。" });
+        reference.createDiv({ cls: "time-list-record-analysis-note", text: "来源：" + row.source });
+        reference.createDiv({ cls: "time-list-record-analysis-note", text: "参考值，不代表本次实际摄入；不自动计入热量。" });
+      };
+      const rebuild = () => {
+        const matches = foodNutrition.search(rows, query.value, recordedWords);
+        const old = picker.value;
+        picker.empty();
+        picker.createEl("option", { text: matches.length ? "选择具体食物/状态" : "未找到匹配食物", attr: { value: "" } });
+        for (const row of matches) picker.createEl("option", { text: row.name, attr: { value: row.name } });
+        picker.value = matches.some(row => row.name === old) ? old : "";
+        detail(matches.find(row => row.name === picker.value));
+      };
+      query.addEventListener("input", rebuild);
+      picker.addEventListener("change", () => detail(rows.find(row => row.name === picker.value)));
+      if (this.foodNutritionError) box.createDiv({ cls: "time-list-record-analysis-note", text: "营养库文档有误，暂用内置参考：" + this.foodNutritionError });
+      rebuild();
+    };
+    box.addEventListener("toggle", open);
+    return box;
+  }
 
   getExpenseConfigPath() {
     const explicit = normalizeFileInput(this.settings.expenseConfigFile);
@@ -865,6 +970,10 @@ class DailyTimeListPlugin extends Plugin {
   handleVaultChange(file, oldPath = "") {
     if (!file) return;
     const isFolder = file.extension === undefined;
+    if (isFolder || [file.path, oldPath].includes(this.getFoodNutritionPath())) {
+      this.foodNutritionEpoch = (this.foodNutritionEpoch || 0) + 1;
+      this.foodNutritionCache = null;
+    }
     if (isFolder) this.invalidateDailyNoteCache();
     else { this.invalidateDailyNoteCache(file.path); if (oldPath) this.invalidateDailyNoteCache(oldPath); }
     const checkinPath = normalizeFileInput(this.settings.lifeCheckinFile);
@@ -1180,7 +1289,8 @@ class DailyTimeListPlugin extends Plugin {
 
   renderSummaryMeals(parent, life) {
     const meals = LIFE_MEALS.filter(([key]) => life.meals[key].source);
-    if (!meals.length) return;
+    const snacks = (life.snacks || []).filter(item => item.food);
+    if (!meals.length && !snacks.length) return;
     const box = parent.createDiv({ cls: "time-list-review-section time-list-review-meals" });
     this.renderReviewHeader(box, "饮食", "utensils");
     for (const [key, label] of meals) {
@@ -1191,6 +1301,14 @@ class DailyTimeListPlugin extends Plugin {
       row.createSpan({ text: lifeMealSourceText(meal.source) });
       row.createSpan({ cls: "time-list-review-meal-quality", text: lifeMealQualityText(meal.quality) });
       if (hasCalories) row.createSpan({ cls: "time-list-review-row-value", text: meal.calories + " kcal", attr: { title: "已记录热量" } });
+    }
+    const food = foodClassification.aggregateFood([
+      ...meals.filter(([key])=>life.meals[key].source !== "skip").map(([key])=>life.meals[key].food),
+      ...snacks.map(item=>item.food),
+    ]);
+    if (food.described) {
+      if (food.categories.length) box.createDiv({ cls: "time-list-review-meal-food-groups", text: "食物构成：" + food.categories.map(row=>row.label).join(" · ") });
+      this.renderFoodNutrition(box, food.words);
     }
   }
 
@@ -2574,6 +2692,7 @@ class DailyTimeListPlugin extends Plugin {
       note(diet,"同一条可计入多类，次数不代表份量。");
     }
     if(foods.missing)note(diet,foods.missing+" 餐未填写吃了什么。");
+    this.renderFoodNutrition(diet, foods.words);
     const calories=[];
     if(data.calorieMeals)calories.push(["已记热量 · "+data.calorieMeals+" 餐",decimal(data.calories)+" kcal"]);
     if(data.fullDays)calories.push(["完整三餐日均 · "+data.fullDays+" 天",decimal(data.fullCalories/data.fullDays)+" kcal"]);
@@ -7780,14 +7899,106 @@ function aggregateFood(entries){
       groups.set(hit.label,row);
     }
   }
+  const words=[...new Set([...groups.values()].flatMap(row=>[...row.words.keys()]))];
   const categories=GROUPS.filter(([label])=>groups.has(label)).map(([label])=>{
     const row=groups.get(label);
     const examples=[...row.words].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,3).map(([word])=>word);
     return {label:row.label,color:row.color,value:row.value,examples};
   });
-  return {entries:entries.length,described,recognized,unclassified:described-recognized,missing:entries.length-described,categories};
+  return {entries:entries.length,described,recognized,unclassified:described-recognized,missing:entries.length-described,categories,words};
 }
 return { classifyFood, aggregateFood };
+
+})();
+
+const foodNutritionData = (() => {
+"use strict";
+// Generated from USDA FoodData Central SR Legacy (April 2018), CC0.
+// Rebuild with scripts/build-food-nutrients.py and the official archive.
+return [["西兰花（生）","生、可食部",["西兰花"],170379,"Broccoli, raw",34,2.82,0.37,6.64,2.6,47,0.73,33,89.2,31,0],["西兰花（水煮）","水煮、沥水、无盐",["西兰花","水煮西兰花"],169967,"Broccoli, cooked, boiled, drained, without salt",35,2.38,0.41,7.18,3.3,40,0.67,41,64.9,77,0],["小白菜（生）","生",["小白菜","青菜"],170390,"Cabbage, chinese (pak-choi), raw",13,1.5,0.2,2.18,1,105,0.8,65,45,223,0],["小白菜（水煮）","水煮、沥水、无盐",["小白菜"],170391,"Cabbage, chinese (pak-choi), cooked, boiled, drained, without salt",12,1.56,0.16,1.78,1,93,1.04,34,26,212,0],["大白菜（生）","生",["大白菜","白菜"],169979,"Cabbage, chinese (pe-tsai), raw",16,1.2,0.2,3.23,1.2,77,0.31,9,27,16,0],["卷心菜（生）","生",["卷心菜","包菜","甘蓝"],169975,"Cabbage, raw",25,1.28,0.1,5.8,2.5,40,0.47,18,36.6,5,0],["菠菜（生）","生",["菠菜"],168462,"Spinach, raw",23,2.86,0.39,3.63,2.2,99,2.71,79,28.1,469,0],["菠菜（水煮）","水煮、沥水、无盐",["菠菜"],168463,"Spinach, cooked, boiled, drained, without salt",23,2.97,0.26,3.75,2.4,136,3.57,70,9.8,524,0],["花菜（生）","生",["花菜","菜花"],169986,"Cauliflower, raw",25,1.92,0.28,4.97,2,22,0.42,30,48.2,0,0],["胡萝卜（生）","生",["胡萝卜"],170393,"Carrots, raw",41,0.93,0.24,9.58,2.8,33,0.3,69,5.9,835,0],["胡萝卜（水煮）","水煮、沥水、无盐",["胡萝卜"],170394,"Carrots, cooked, boiled, drained, without salt",35,0.76,0.18,8.22,3,30,0.34,58,3.6,852,0],["黄瓜（生）","生、带皮",["黄瓜"],168409,"Cucumber, with peel, raw",15,0.65,0.11,3.63,0.5,16,0.28,2,2.8,5,0],["番茄（生）","生",["番茄","西红柿"],170457,"Tomatoes, red, ripe, raw, year round average",18,0.88,0.2,3.89,1.2,10,0.27,5,13.7,42,0],["番茄（熟）","煮熟",["番茄","西红柿"],170050,"Tomatoes, red, ripe, cooked",18,0.95,0.11,4.01,0.7,11,0.68,11,22.8,24,0],["茄子（生）","生",["茄子"],169228,"Eggplant, raw",25,0.98,0.18,5.88,3,9,0.23,2,2.2,1,0],["茄子（水煮）","水煮、沥水、无盐",["茄子"],169229,"Eggplant, cooked, boiled, drained, without salt",35,0.83,0.23,8.73,2.5,6,0.25,1,1.3,2,0],["西葫芦（生）","生、带皮",["西葫芦"],169291,"Squash, summer, zucchini, includes skin, raw",17,1.21,0.32,3.11,1,16,0.37,8,17.9,10,0],["生菜（生）","生、绿叶生菜",["生菜"],169249,"Lettuce, green leaf, raw",15,1.36,0.15,2.87,1.3,36,0.86,28,9.2,370,0],["芹菜（生）","生",["芹菜","西芹"],169988,"Celery, raw",14,0.69,0.17,2.97,1.6,40,0.2,80,3.1,22,0],["洋葱（生）","生",["洋葱"],170000,"Onions, raw",40,1.1,0.1,9.34,1.7,23,0.21,4,7.4,0,0],["青椒（生）","生、绿色甜椒",["青椒"],170427,"Peppers, sweet, green, raw",20,0.86,0.17,4.64,1.7,10,0.34,3,80.4,18,0],["红甜椒（生）","生",["彩椒","红椒"],170108,"Peppers, sweet, red, raw",26,0.99,0.3,6.03,2.1,7,0.43,4,127.7,157,0],["白蘑菇（生）","生",["蘑菇","白蘑菇"],169251,"Mushrooms, white, raw",22,3.09,0.34,3.26,1,3,0.5,5,2.1,0,0.2],["香菇（生）","生",["香菇"],169242,"Mushrooms, shiitake, raw",34,2.24,0.49,6.79,2.5,2,0.41,9,null,null,0.4],["香菇（熟）","煮熟、无盐",["香菇"],168437,"Mushrooms, shiitake, cooked, without salt",56,1.56,0.22,14.39,2.1,3,0.44,4,0.3,0,0.7],["南瓜（生）","生",["南瓜"],168448,"Pumpkin, raw",26,1,0.1,6.5,0.5,21,0.8,1,9,426,0],["南瓜（水煮）","水煮、沥水、无盐",["南瓜"],168449,"Pumpkin, cooked, boiled, drained, without salt",20,0.72,0.07,4.9,1.1,15,0.57,1,4.7,288,0],["四季豆（生）","生",["四季豆","豆角"],169961,"Beans, snap, green, raw",31,1.83,0.22,6.97,2.7,37,1.03,6,12.2,35,0],["四季豆（水煮）","水煮、沥水、无盐",["四季豆","豆角"],169141,"Beans, snap, green, cooked, boiled, drained, without salt",35,1.89,0.28,7.88,3.2,44,0.65,1,9.7,32,0],["米饭（短粒白米）","煮熟、未强化",["米饭","白米饭","熟米饭"],168932,"Rice, white, short-grain, cooked, unenriched",130,2.36,0.19,28.73,null,1,0.2,0,0,null,0],["白米（生）","短粒白米、未强化、干重",["生米","白米","大米"],168931,"Rice, white, short-grain, raw, unenriched",358,6.5,0.52,79.15,null,3,0.8,1,0,null,0],["糙米饭","长粒糙米、煮熟",["糙米饭"],169704,"Rice, brown, long-grain, cooked (Includes foods for USDA's Food Distribution Program)",123,2.74,0.97,25.58,1.6,3,0.56,4,0,0,0],["糙米（生）","长粒糙米、干重",["糙米"],169703,"Rice, brown, long-grain, raw (Includes foods for USDA's Food Distribution Program)",367,7.54,3.2,76.25,3.6,9,1.29,5,0,0,0],["燕麦","原始燕麦、干重",["燕麦","麦片"],169705,"Oats (Includes foods for USDA's Food Distribution Program)",389,16.89,6.9,66.27,10.6,54,4.72,2,0,0,0],["小米（熟）","煮熟、非稀粥",["煮熟小米"],168871,"Millet, cooked",119,3.51,1,23.67,1.3,3,0.63,2,0,0,0],["米粉（熟）","煮熟",["米粉","米线"],168914,"Rice noodles, cooked",108,1.79,0.2,24.01,1,4,0.14,19,0,0,0],["米粉（干）","干重",["干米粉"],169742,"Rice noodles, dry",364,5.95,0.56,80.18,1.6,18,0.7,182,0,0,0],["意大利面（熟）","煮熟、未强化、无添加盐",["意大利面"],168928,"Pasta, cooked, unenriched, without added salt",158,5.8,0.93,30.86,1.8,7,0.5,1,0,0,0],["荞麦面（干）","日式荞麦面、干重",["干荞麦面"],168906,"Noodles, japanese, soba, dry",336,14.38,0.71,74.62,null,35,2.7,792,0,0,0],["荞麦面（熟）","日式荞麦面、煮熟",["荞麦面"],168907,"Noodles, japanese, soba, cooked",99,5.06,0.1,21.44,null,4,0.48,60,0,0,0],["黑麦面包","普通黑麦面包、成品",["黑麦面包"],172684,"Bread, rye",259,8.5,3.3,48.3,5.8,73,2.83,603,0.4,0,0],["全麦面包","商业全麦面包、成品",["全麦面包"],172688,"Bread, whole-wheat, commercially prepared",252,12.45,3.5,42.71,6,161,2.47,455,0,0,0],["甜玉米（水煮）","黄色甜玉米、水煮、无盐",["玉米","甜玉米"],169999,"Corn, sweet, yellow, cooked, boiled, drained, without salt",96,3.41,1.5,20.98,2.4,3,0.45,1,5.5,13,0],["土豆（水煮）","去皮、水煮、无盐",["土豆","马铃薯"],170440,"Potatoes, boiled, cooked without skin, flesh, without salt",86,1.71,0.1,20.01,1.8,8,0.31,5,7.4,0,0],["红薯（水煮）","去皮、水煮",["红薯"],168484,"Sweet potato, cooked, boiled, without skin",76,1.37,0.14,17.72,2.5,27,0.72,27,12.8,787,0],["山药（熟）","煮熟或烤熟、无盐，USDA yam参考",["山药"],170072,"Yam, cooked, boiled, drained, or baked, without salt",116,1.49,0.14,27.48,3.9,14,0.52,8,12.1,6,0],["猕猴桃（绿心）","生",["猕猴桃","奇异果"],168153,"Kiwifruit, green, raw",61,1.14,0.52,14.66,3,34,0.31,3,92.7,4,0],["猕猴桃（金果）","生",["金果","金奇异果"],168211,"Kiwifruit, ZESPRI SunGold, raw",63,1.02,0.28,15.79,1.4,17,0.21,3,161.3,1,0],["芭乐","普通番石榴、生",["芭乐","番石榴"],173044,"Guavas, common, raw",68,2.55,0.95,14.32,5.4,18,0.26,2,228.3,31,0],["苹果","生、带皮",["苹果"],171688,"Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)",52,0.26,0.17,13.81,2.4,6,0.12,1,4.6,3,0],["香蕉","生",["香蕉"],173944,"Bananas, raw",89,1.09,0.33,22.84,2.6,5,0.26,1,8.7,3,0],["梨","生",["梨","梨子"],169118,"Pears, raw",57,0.36,0.14,15.23,3.1,9,0.18,1,4.3,1,0],["橙子","生",["橙子"],169097,"Oranges, raw, all commercial varieties",47,0.94,0.12,11.75,2.4,40,0.1,0,53.2,11,0],["橘子","生",["橘子","桔子"],169105,"Tangerines, (mandarin oranges), raw",53,0.81,0.31,13.34,1.8,37,0.15,2,26.7,34,0],["葡萄","生、红或绿葡萄",["葡萄"],174683,"Grapes, red or green (European type, such as Thompson seedless), raw",69,0.72,0.16,18.1,0.9,10,0.36,2,3.2,3,0],["草莓","生",["草莓"],167762,"Strawberries, raw",32,0.67,0.3,7.68,2,16,0.41,1,58.8,1,0],["蓝莓","生",["蓝莓"],171711,"Blueberries, raw",57,0.74,0.33,14.49,2.4,6,0.28,1,9.7,3,0],["西瓜","生",["西瓜"],167765,"Watermelon, raw",30,0.61,0.15,7.55,0.4,7,0.24,1,8.1,28,0],["芒果","生",["芒果"],169910,"Mangos, raw",60,0.82,0.38,14.98,1.6,11,0.16,1,36.4,54,0],["菠萝","生",["菠萝","凤梨"],169124,"Pineapple, raw, all varieties",50,0.54,0.12,13.12,1.4,13,0.29,1,47.8,3,0],["牛油果","生",["牛油果"],171705,"Avocados, raw, all commercial varieties",160,2,14.66,8.53,6.7,12,0.55,7,10,7,0],["鸡胸肉（熟）","去皮肉、烤熟",["鸡胸肉"],171477,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",165,31.02,3.57,0,0,15,1.04,74,0,6,0.1],["鸡腿肉（熟）","去皮肉、烤熟",["鸡腿肉","鸡腿"],172388,"Chicken, broilers or fryers, thigh, meat only, cooked, roasted",179,24.76,8.15,0,0,9,1.13,106,0,8,0.2],["猪里脊（熟）","瘦肉、烤熟",["里脊","猪里脊"],168250,"Pork, fresh, loin, tenderloin, separable lean only, cooked, roasted",143,26.17,3.51,0,0,6,1.15,57,0,0,0.2],["牛里脊（熟）","瘦肉、烤熟",["牛里脊","牛排"],170641,"Beef, loin, tenderloin steak, boneless, separable lean only, trimmed to 0\" fat, all grades, cooked, grilled",198,30.7,8.32,0,0,15,3.59,59,0,2,0.1],["鸭肉（熟）","肉、烤熟",["鸭肉"],172411,"Duck, domesticated, meat only, cooked, roasted",201,23.48,11.2,0,0,12,2.7,65,0,23,0.1],["虾（生）","虾肉、生",["虾仁","虾","大虾"],175179,"Crustaceans, shrimp, raw",85,20.1,0.51,0,null,64,0.52,119,null,null,null],["虾（熟）","虾肉、煮熟",["虾仁","虾","大虾"],175180,"Crustaceans, shrimp, cooked",99,23.98,0.28,0.2,null,70,0.51,111,null,null,null],["三文鱼（生）","大西洋养殖鲑鱼、生",["三文鱼","鲑鱼"],175167,"Fish, salmon, Atlantic, farmed, raw",208,20.42,13.42,0,0,9,0.34,59,3.9,58,11],["三文鱼（熟）","大西洋养殖鲑鱼、干热烹调",["三文鱼","鲑鱼"],175168,"Fish, salmon, Atlantic, farmed, cooked, dry heat",206,22.1,12.35,0,0,15,0.34,61,3.7,69,13.1],["鳕鱼（生）","大西洋鳕鱼、生",["鳕鱼"],171955,"Fish, cod, Atlantic, raw",82,17.81,0.67,0,0,16,0.38,54,1,12,0.9],["鳕鱼（熟）","大西洋鳕鱼、干热烹调",["鳕鱼"],171956,"Fish, cod, Atlantic, cooked, dry heat",105,22.83,0.86,0,0,14,0.49,78,1,14,1.2],["鸡蛋（生）","全蛋、生",["鸡蛋","生鸡蛋"],171287,"Egg, whole, raw, fresh",143,12.56,9.51,0.72,0,56,1.75,142,0,160,2],["水煮蛋","全蛋、煮熟",["鸡蛋","水煮蛋","煮蛋"],173424,"Egg, whole, cooked, hard-boiled",155,12.58,10.61,1.12,0,50,1.19,124,0,149,2.2],["煎蛋","全蛋、煎熟",["煎蛋","荷包蛋"],173423,"Egg, whole, cooked, fried",196,13.61,14.84,0.83,0,62,1.89,207,0,219,2.2],["牛奶（全脂）","液态奶、3.25%乳脂、未强化",["牛奶","全脂奶","纯奶","鲜奶"],172217,"Milk, whole, 3.25% milkfat, without added vitamin A and vitamin D",61,3.15,3.27,4.78,0,113,0.03,43,0,46,0.1],["牛奶（脱脂）","液态奶、脱脂、未强化",["脱脂奶","脱脂牛奶"],173432,"Milk, nonfat, fluid, without added vitamin A and vitamin D (fat free or skim)",35,3.37,0.18,4.86,0,122,0.03,42,0,2,0],["牛奶（低脂）","液态奶、2%乳脂、未强化",["低脂奶","低脂牛奶"],172205,"Milk, reduced fat, fluid, 2% milkfat, without added vitamin A and vitamin D",50,3.3,1.98,4.8,0,120,0.02,47,0.2,28,0],["原味酸奶（全脂）","全脂奶制",["酸奶","原味酸奶"],171284,"Yogurt, plain, whole milk",61,3.47,3.25,4.66,0,121,0.05,46,0.5,27,0.1],["原味酸奶（低脂）","低脂",["酸奶","低脂酸奶"],170886,"Yogurt, plain, low fat",63,5.25,1.55,7.04,0,183,0.08,70,0.8,14,0],["希腊酸奶（脱脂）","原味、脱脂",["希腊酸奶"],170894,"Yogurt, Greek, plain, nonfat (Includes foods for USDA's Food Distribution Program)",59,10.19,0.39,3.6,0,110,0.07,36,0,1,0],["切达奶酪","成品",["切达奶酪"],173414,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",403,22.87,33.31,3.37,0,710,0.14,653,0,337,0.6],["北豆腐参考","硬豆腐、硫酸钙凝固、生",["豆腐","北豆腐"],172475,"Tofu, raw, firm, prepared with calcium sulfate",144,17.27,8.72,2.78,2.3,683,2.66,14,0.2,null,0],["嫩豆腐参考","软豆腐、硫酸钙和氯化镁凝固",["豆腐","嫩豆腐"],172449,"Tofu, soft, prepared with calcium sulfate and magnesium chloride (nigari)",61,7.17,3.69,1.18,0.2,111,1.11,8,0.2,0,0],["黄豆（熟）","成熟黄豆、水煮、无盐",["黄豆"],174271,"Soybeans, mature cooked, boiled, without salt",172,18.21,8.97,8.36,6,102,5.14,1,1.7,0,0],["绿豆（熟）","成熟绿豆、水煮、无盐",["绿豆"],174257,"Mung beans, mature seeds, cooked, boiled, without salt",105,7.02,0.38,19.15,7.6,27,1.4,2,1,1,0],["红腰豆（熟）","成熟红腰豆、水煮、无盐",["红腰豆"],175194,"Beans, kidney, red, mature seeds, cooked, boiled, without salt",127,8.67,0.5,22.8,7.4,28,2.94,2,1.2,0,0],["鹰嘴豆（熟）","成熟鹰嘴豆、水煮、无盐",["鹰嘴豆"],173757,"Chickpeas (garbanzo beans, bengal gram), mature seeds, cooked, boiled, without salt",164,8.86,2.59,27.42,7.6,49,2.89,7,1.3,1,0],["毛豆（熟）","冷冻毛豆、已烹调",["毛豆"],168411,"Edamame, frozen, prepared",121,11.91,5.2,8.91,5.2,63,2.27,6,6.1,15,0],["鲜豌豆（熟）","绿色豌豆、水煮、无盐",["豌豆"],170420,"Peas, green, cooked, boiled, drained, without salt",84,5.36,0.22,15.63,5.5,27,1.54,3,14.2,40,0],["豆奶（无糖强化）","无糖、强化钙和维生素",["无糖豆奶"],175215,"Soymilk (all flavors), unsweetened, with added calcium, vitamins A and D",33,2.86,1.61,1.74,0.5,124,0.46,37,0,null,1.2],["杏仁","普通杏仁、未经调味",["杏仁"],170567,"Nuts, almonds",579,21.15,49.93,21.55,12.5,269,3.71,1,0,0,0],["核桃","英国核桃、未调味",["核桃"],170187,"Nuts, walnuts, english",654,15.23,65.21,13.71,6.7,98,2.91,2,1.3,1,0],["腰果","生",["腰果"],170162,"Nuts, cashew nuts, raw",553,18.22,43.85,30.19,3.3,37,6.68,12,0.5,0,0],["开心果","生",["开心果"],170184,"Nuts, pistachio nuts, raw",560,20.16,45.32,27.17,10.6,105,3.92,1,5.6,26,0],["花生（烘烤）","干烘烤、无盐",["花生"],173806,"Peanuts, all types, dry-roasted, without salt",587,24.35,49.66,21.26,8.4,58,1.58,6,0,0,0],["南瓜籽仁（烘烤）","烘烤、无盐",["南瓜籽"],170557,"Seeds, pumpkin and squash seed kernels, roasted, without salt",574,29.84,49.05,14.71,6.5,52,8.07,18,1.8,0,0],["亚麻籽","完整籽",["亚麻籽"],169414,"Seeds, flaxseed",534,18.29,42.16,28.88,27.3,255,5.73,30,0.6,0,0],["橄榄油","烹调或沙拉用油",["橄榄油"],171413,"Oil, olive, salad or cooking",884,0,100,0,0,1,0.56,2,0,0,0]];
+
+})();
+
+const foodNutrition = (() => {
+"use strict";
+const seed = foodNutritionData;
+const NUTRIENTS = [
+  ["热量","kcal",1000],["蛋白质","g",100],["脂肪","g",100],
+  ["碳水","g",100],["膳食纤维","g",100],["钙","mg",100000],
+  ["铁","mg",100000],["钠","mg",100000],["维生素C","mg",100000],
+  ["维生素A","μg RAE",100000000],["维生素D","μg",100000000],
+];
+const HEAD = ["食物","状态","别名",...NUTRIENTS.map(([name,unit])=>name+"("+unit+")"),"来源"];
+const normalize = value => String(value??"").normalize("NFKC").trim().toLowerCase();
+function defaults(){
+  return seed.map(([name,state,aliases,id,description,...numbers])=>({
+    name,state,aliases:[...aliases],numbers:[...numbers],
+    source:"USDA SR Legacy · FDC "+id+" · "+description,
+  }));
+}
+function splitRow(line){
+  const text=line.trim();
+  if(!text.startsWith("|")||!text.endsWith("|"))return null;
+  return text.slice(1,-1).split("|").map(cell=>cell.trim());
+}
+function parse(markdown){
+  const text=String(markdown??"");
+  if(text.length>1000000)throw Error("营养库过大，请缩小至 1 MB 以内");
+  const lines=text.split(/\r?\n/);
+  const start=lines.findIndex(line=>JSON.stringify(splitRow(line))===JSON.stringify(HEAD));
+  if(start<0)throw Error("找不到营养库表头，请保留模板列名");
+  const divider=splitRow(lines[start+1]||"");
+  if(!divider||divider.length!==HEAD.length||divider.some(cell=>!/^:?-{3,}:?$/.test(cell)))throw Error("营养库表格分隔行不正确");
+  const result=[],seen=new Set();
+  for(let i=start+2;i<lines.length;i++){
+    const line=lines[i].trim();
+    if(!line)break;
+    const cells=splitRow(line);
+    if(!cells)break;
+    if(cells.length!==HEAD.length)throw Error("营养库第 "+(i+1)+" 行列数不正确");
+    const [name,state,alias,...fields]=cells,source=fields.pop();
+    if(!name||!state||!source)throw Error("营养库第 "+(i+1)+" 行须注明食物、状态和数据来源");
+    const key=normalize(name);
+    if(seen.has(key))throw Error("营养库食物名称重复："+name);
+    seen.add(key);
+    const numbers=fields.map((value,j)=>{
+      if(value===""||value==="—"||value==="-")return null;
+      if(!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value))throw Error(name+"的"+NUTRIENTS[j][0]+"应填写数值或留空");
+      const n=Number(value);
+      if(!Number.isFinite(n)||n<0||n>NUTRIENTS[j][2])throw Error(name+"的"+NUTRIENTS[j][0]+"超出每 100g 合理范围，请核对单位");
+      return n;
+    });
+    result.push({name,state,aliases:[...new Set(alias.split(/[、，,]/).map(s=>s.trim()).filter(Boolean))],numbers,source});
+    if(result.length>1000)throw Error("营养库最多支持 1000 条食物参考");
+  }
+  return result;
+}
+function template(rows=defaults()){
+  const row=cells=>"| "+cells.join(" | ")+" |";
+  const field=value=>String(value??"").replace(/[|\r\n]/g," ");
+  const heading=[
+    "# 食物营养库",
+    "",
+    "本表为每 100 g 可食部的营养参考值，不代表一次用餐实际摄入。生熟、加工状态、配方和用油不同会有差异。未知数据留空，0 表示来源明确记录为零。",
+    "保留表头和列顺序；可添加、编辑或删除食物行，别名用顿号分隔，名称区分不同生熟状态。注明数据来源。文档存在时以此表为准；未创建时使用内置参考。",
+    "内置来源：USDA FoodData Central SR Legacy (April 2018)，CC0。https://fdc.nal.usda.gov/download-datasets/",
+    "",
+    row(HEAD), row(HEAD.map(()=>"---")),
+  ];
+  for(const item of rows)heading.push(row([item.name,item.state,item.aliases.join("、"),...item.numbers,item.source].map(field)));
+  return heading.join("\n")+"\n";
+}
+function recordedMatches(rows,words){
+  const exact=new Set((words||[]).map(normalize));
+  return rows.filter(row=>exact.has(normalize(row.name))||row.aliases.some(alias=>exact.has(normalize(alias))));
+}
+function search(rows,query,recorded=[]){
+  const text=normalize(query);
+  const priority=new Set(recordedMatches(rows,recorded).map(row=>row.name));
+  return rows.filter(row=>!text||[row.name,...row.aliases].some(word=>normalize(word).includes(text)))
+    .sort((a,b)=>Number(priority.has(b.name))-Number(priority.has(a.name)));
+}
+return { NUTRIENTS, defaults, parse, template, recordedMatches, search };
 
 })();
 

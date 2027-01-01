@@ -700,3 +700,77 @@ test("编辑已保存的运动后，文件写入成功即同步列表、总结�
   assert.equal(p.summaryExercise.records[1].minutes,45);
   assert.equal(p.exerciseUI.days.get(date).saving,false);
 });
+
+test("营养库默认只读，不写日记；点击编辑才创建独立普通文档，已有文件永不覆盖",async()=>{
+ const nutrition=require("../features/records/food-nutrition");
+ const original="# 日记\n";
+ const env=await ready(setup({[dailyPath]:original})),p=env.plugin;
+ const configPath="Daily/daily nutrition.md";
+ assert.equal(p.foodNutritionRows.length,99);
+ assert.equal(env.files.has(configPath),false);
+ let opened;
+ p.app.workspace.getLeaf=()=>({openFile:async file=>{opened=file.path;}});
+ await p.openFoodNutrition();
+ assert.equal(opened,configPath);
+ assert.equal(nutrition.parse(env.files.get(configPath)).length,99);
+ assert.equal(env.files.get(dailyPath),original);
+ const custom=nutrition.template([{name:"我的菜",state:"熟",aliases:["自定义"],numbers:[10,2,0,null,null,null,null,null,null,null,null],source:"用户资料"}]);
+ env.files.set(configPath,custom);
+ await p.refreshToday();
+ assert.equal(p.foodNutritionRows.length,1);
+ assert.equal(p.foodNutritionRows[0].name,"我的菜");
+ await p.openFoodNutrition();
+ assert.equal(env.files.get(configPath),custom);
+ env.files.set(configPath,"损坏");
+ await p.refreshToday();
+ assert.ok(p.foodNutritionError);
+ assert.equal(p.foodNutritionRows.length,99);
+ assert.equal(env.files.get(configPath),"损坏");
+ assert.equal(env.files.get(dailyPath),original);
+});
+test("饮食分析折叠营养参考，展开后可查具体生熟状态，显示每百克和来源但不写入热量",async()=>{
+ const env=await ready(setup({[dailyPath]:h.buildLifeRecordBlock({meals:{breakfast:{source:"home",food:"鸡蛋、西兰花"}}},date)})),p=env.plugin;
+ class Element {
+  constructor(tag="div",props={}){this.tag=tag;this.props=props;this.children=[];this.events={};this.value=props.attr?.value||"";}
+  createEl(tag,props){const el=new Element(tag,props);this.children.push(el);return el;}
+  createDiv(props){return this.createEl("div",props);}createSpan(props){return this.createEl("span",props);}
+  setText(text){this.props.text=text;}addEventListener(name,fn){this.events[name]=fn;}setAttribute(name,value){(this.props.attr||={})[name]=value;}addClass(){}
+  empty(){this.children=[];}all(fn){return [...(fn(this)?[this]:[]),...this.children.flatMap(c=>c.all(fn))];}
+ }
+ const before=env.files.get(dailyPath);p.summaryMonth=date.slice(0,7);
+ const root=new Element();p.renderRecordAnalysis(root,"exercise");
+ const box=root.all(el=>el.props.cls==="time-list-food-nutrition")[0];
+ assert.ok(box);assert.equal(box.all(el=>el.tag==="select").length,0);
+ box.open=true;box.events.toggle();
+ const input=box.all(el=>el.props.attr?.["aria-label"]==="搜索食物营养")[0],select=box.all(el=>el.tag==="select")[0];
+ input.value="西兰花";input.events.input();
+ assert.deepEqual(select.children.map(el=>el.props.text),["选择具体食物/状态","西兰花（生）","西兰花（水煮）"]);
+ select.value="西兰花（生）";select.events.change();
+ assert.ok(box.all(el=>el.props.text==="34 kcal").length);
+ assert.ok(box.all(el=>el.props.text==="2.82 g").length);
+ assert.ok(box.all(el=>el.props.text?.includes("FDC 170379")).length);
+ assert.ok(box.all(el=>el.props.text?.includes("不自动计入热量")).length);
+ assert.equal(env.files.get(dailyPath),before);
+ assert.equal(p.getLifeRecord(date).meals.breakfast.calories,undefined);
+});
+
+test("日记保存复用未变化的营养库，手动刷新和文档修改事件重新读取",async()=>{
+ const n=require("../features/records/food-nutrition");
+ const configPath="Daily/daily nutrition.md";
+ const entry={name:"测试食物",state:"熟",aliases:[],numbers:[10,2,0,1,null,null,null,null,null,null,null],source:"示例"};
+ const env=setup({[dailyPath]:"# 日记\n",[configPath]:n.template([entry])}),p=env.plugin;
+ const get=p.app.vault.getAbstractFileByPath,read=p.app.vault.read;
+ let reads=0;
+ p.app.vault.getAbstractFileByPath=path=>{const file=get(path);return file&&{...file,stat:{mtime:1,size:env.files.get(path).length}};};
+ p.app.vault.read=async file=>{if(file.path===configPath)reads++;return read(file);};
+ await ready(env);assert.equal(reads,1);
+ await p.addTasks("学习");assert.equal(reads,1);
+ env.files.set(configPath,n.template([{...entry,numbers:[20,...entry.numbers.slice(1)]}]));
+ p.handleVaultChange(env.asFile(configPath));
+ await new Promise(r=>setTimeout(r,200));await p.fileOperationQueue;
+ assert.equal(reads,2);
+ assert.equal(p.foodNutritionRows[0].numbers[0],20);
+ env.files.set(configPath,n.template([{...entry,numbers:[30,...entry.numbers.slice(1)]}]));
+ await p.refreshToday();assert.equal(reads,3);
+ assert.equal(p.foodNutritionRows[0].numbers[0],30);
+});
