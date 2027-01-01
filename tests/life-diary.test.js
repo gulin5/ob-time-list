@@ -1070,20 +1070,27 @@ test("手机总结页随内容增长，不把长卡片挤进固定视口", () =>
   assert.match(css,/\.is-mobile \.time-list-summary-section,\s*\.is-mobile \.time-list-summary-section > \.time-list-daily-review\s*\{\s*flex-shrink: 0;/);
 });
 
-test("每日总结只显示主要营养来源，具体食物不公开，营养参考默认折叠，不虚构摄入量",()=>{
+test("分享用总结每餐营养标签与均衡同一行，具体食物和营养查询不显示",()=>{
  const p=new Plugin(),root=new Element();
- p.renderSummaryMeals(root,h.normalizeLifeRecord({meals:{breakfast:{source:"home",food:"牛奶、鸡蛋"},lunch:{source:"canteen",food:"西兰花、米饭"}},snacks:[{food:"猕猴桃"}]}));
- assert.equal(root.find(el=>el.options.text==="牛奶、鸡蛋"),undefined);
- assert.equal(root.find(el=>el.options.text==="西兰花、米饭"),undefined);
- assert.equal(root.find(el=>el.options.text==="猕猴桃"),undefined);
- assert.ok(root.find(el=>el.options.text==="主要营养来源"));
- assert.ok(root.find(el=>el.options.text==="蛋白质"));
- assert.ok(root.find(el=>el.options.text==="碳水"));
- assert.ok(root.find(el=>el.options.text==="钙"));
- assert.ok(root.find(el=>el.options.text==="维生素C"));
- assert.equal(root.find(el=>String(el.options.text||"").startsWith("食物构成：")),undefined);
- const ref=root.find(el=>el.options.cls==="time-list-food-nutrition");assert.ok(ref);
- assert.ok(!ref.open); // Details are closed by their native default.
- assert.equal(ref.find(el=>el.tag==="select"),undefined);
- assert.equal(root.find(el=>String(el.options.text||"").includes("kcal")),undefined);
+ p.renderSummaryMeals(root,h.normalizeLifeRecord({meals:{
+  breakfast:{source:"home",quality:"balanced",food:"牛奶"},
+  lunch:{source:"canteen",quality:"balanced",food:"西兰花、米饭"},
+  dinner:{source:"out",food:"盒饭"},
+ },snacks:[{food:"猕猴桃"}]}));
+ const breakfast=root.find(el=>el.options.cls==="time-list-review-meal-row"&&el.find(c=>c.options.text==="早餐"));
+ const lunch=root.find(el=>el.options.cls==="time-list-review-meal-row"&&el.find(c=>c.options.text==="午餐"));
+ const dinner=root.find(el=>el.options.cls==="time-list-review-meal-row"&&el.find(c=>c.options.text==="晚餐"));
+ const right=breakfast.find(el=>el.options.cls==="time-list-review-meal-right");
+ assert.ok(right.find(el=>el.options.text==="钙"));
+ assert.ok(right.find(el=>el.options.text==="均衡"));
+ assert.equal(breakfast.find(el=>el.options.text==="碳水"),undefined);
+ const lunchRight=lunch.find(el=>el.options.cls==="time-list-review-meal-right");
+ assert.ok(lunchRight.find(el=>el.options.text==="碳水"));
+ assert.ok(lunchRight.find(el=>el.options.text==="维C"));
+ assert.ok(lunchRight.find(el=>el.options.text==="均衡"));
+ assert.equal(dinner.find(el=>el.options.cls==="time-list-review-nutrient-chips"),undefined);
+ for(const privateText of ["牛奶","西兰花、米饭","猕猴桃","主要营养来源","食物营养参考（每 100g）","编辑营养库"])
+  assert.equal(root.find(el=>el.options.text===privateText),undefined);
+ assert.equal(root.find(el=>el.tag==="details"||el.tag==="select"||el.tag==="input"),undefined);
+ assert.equal(root.find(el=>String(el.options.text||"").includes("不代表实际摄入")),undefined);
 });

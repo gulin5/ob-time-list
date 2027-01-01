@@ -2025,10 +2025,11 @@
 .time-list-review-exercise-copy strong { font-weight:600; }
 .time-list-review-exercise-detail { font-size:10px; color:var(--text-muted); line-height:1.5; margin-top:3px; overflow-wrap:anywhere; }
 .time-list-review-activity { margin-top:10px; }
-.time-list-review-meal-row { display:grid; grid-template-columns:30px minmax(0,1fr) minmax(0,auto) auto; align-items:baseline; column-gap:8px; margin-top:9px; font-size:12px; }
-.time-list-review-meal-row:not(.has-calories) { grid-template-columns:30px minmax(0,1fr) auto; }
-.time-list-review-meal-row:not(.has-calories) .time-list-review-meal-quality { text-align:right; }
-.time-list-review-meal-quality { font-size:10px; color:var(--text-muted); overflow-wrap:anywhere; }
+.time-list-review-meal-row { display:grid; grid-template-columns:30px minmax(48px,1fr) minmax(0,2.3fr) auto; align-items:baseline; column-gap:8px; margin-top:9px; font-size:12px; }
+.time-list-review-meal-row:not(.has-calories) { grid-template-columns:30px minmax(48px,1fr) minmax(0,2.3fr); }
+.time-list-review-meal-source { min-width:0; overflow-wrap:anywhere; }
+.time-list-review-meal-right { min-width:0; display:flex; align-items:baseline; justify-content:flex-end; gap:5px; }
+.time-list-review-meal-quality { flex:none; font-size:10px; color:var(--text-muted); white-space:nowrap; text-align:right; }
 .time-list-review-muted,.time-list-review-empty { color:var(--text-muted); font-size:11px; }
 .time-list-review-expense { padding:12px 0 0; }
 .time-list-review-expense .time-list-review-head { margin:0; }
@@ -2243,8 +2244,8 @@
   .is-mobile .time-list-root .time-list-record-date-nav > :nth-child(5) { grid-column:3; justify-self:end; }
   .is-mobile .time-list-root .time-list-meal-choice-line .time-list-life-chips { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .is-mobile .time-list-daily-review { padding-inline:12px; }
-  .is-mobile .time-list-review-meal-row { grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) auto; }
-  .is-mobile .time-list-review-meal-row:not(.has-calories) { grid-template-columns:26px minmax(0,1fr) auto; }
+  .is-mobile .time-list-review-meal-row { grid-template-columns:26px minmax(45px,1fr) minmax(0,2.3fr) auto; }
+  .is-mobile .time-list-review-meal-row:not(.has-calories) { grid-template-columns:26px minmax(45px,1fr) minmax(0,2.3fr); }
   .is-mobile .time-list-review-meal-quality { overflow-wrap:anywhere; }
 }
 
@@ -2480,6 +2481,5 @@
 .time-list-food-nutrition-grid span { font-size:10px; color:var(--text-muted); }
 .time-list-food-nutrition-grid strong { font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
 
-.time-list-review-nutrient-sources { margin-top:9px; }
-.time-list-review-nutrient-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
-.time-list-review-nutrient-chips > span { border:1px solid var(--background-modifier-border); border-radius:6px; padding:1px 6px; color:var(--life-accent,#557c69); font-size:10px; line-height:1.5; }
+.time-list-review-nutrient-chips { min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:baseline; gap:3px; }
+.time-list-review-nutrient-chips > span { flex:none; white-space:nowrap; border:1px solid var(--background-modifier-border); border-radius:4px; padding:0 4px; color:var(--life-accent,#557c69); font-size:10px; line-height:1.4; }

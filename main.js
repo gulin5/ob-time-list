@@ -1290,34 +1290,30 @@ class DailyTimeListPlugin extends Plugin {
 
   renderSummaryMeals(parent, life) {
     const meals = LIFE_MEALS.filter(([key]) => life.meals[key].source);
-    const snacks = (life.snacks || []).filter(item => item.food);
-    if (!meals.length && !snacks.length) return;
+    if (!meals.length) return;
     const box = parent.createDiv({ cls: "time-list-review-section time-list-review-meals" });
     this.renderReviewHeader(box, "饮食", "utensils");
+    const nutritionRows = this.foodNutritionRows || foodNutrition.defaults();
     for (const [key, label] of meals) {
       const meal = life.meals[key];
       const hasCalories = meal.calories !== undefined;
       const row = box.createDiv({ cls: "time-list-review-meal-row" + (hasCalories ? " has-calories" : "") });
       row.createSpan({ cls: "time-list-review-muted", text: label });
-      row.createSpan({ text: lifeMealSourceText(meal.source) });
-      row.createSpan({ cls: "time-list-review-meal-quality", text: lifeMealQualityText(meal.quality) });
+      row.createSpan({ cls: "time-list-review-meal-source", text: lifeMealSourceText(meal.source) });
+      const right = row.createDiv({ cls: "time-list-review-meal-right" });
+      if (meal.source !== "skip" && meal.food) {
+        const food = foodClassification.aggregateFood([meal.food]);
+        const reference = foodNutrition.sourceSummary(nutritionRows, food.words, [meal.food]);
+        if (reference.sources.length) {
+          const chips = right.createDiv({ cls: "time-list-review-nutrient-chips" });
+          for (const item of reference.sources) {
+            const name = ({维生素C:"维C",维生素A:"维A",维生素D:"维D",膳食纤维:"纤维"})[item.name] || item.name;
+            chips.createSpan({ text: name, attr: { title: item.name + "的食物来源参考，不代表实际摄入量", "aria-label": item.name + "来源参考" } });
+          }
+        }
+      }
+      right.createSpan({ cls: "time-list-review-meal-quality", text: lifeMealQualityText(meal.quality) });
       if (hasCalories) row.createSpan({ cls: "time-list-review-row-value", text: meal.calories + " kcal", attr: { title: "已记录热量" } });
-    }
-    const foodEntries = [
-      ...meals.filter(([key])=>life.meals[key].source !== "skip").map(([key])=>life.meals[key].food),
-      ...snacks.map(item=>item.food),
-    ];
-    const food = foodClassification.aggregateFood(foodEntries);
-    if (food.described) {
-      const reference = foodNutrition.sourceSummary(this.foodNutritionRows || foodNutrition.defaults(), food.words, foodEntries);
-      const sources = box.createDiv({ cls: "time-list-review-nutrient-sources" });
-      sources.createEl("strong", { cls: "time-list-review-muted", text: "主要营养来源" });
-      if (reference.sources.length) {
-        const chips = sources.createDiv({ cls: "time-list-review-nutrient-chips" });
-        for (const item of reference.sources) chips.createSpan({ text: item.name, attr: { title: "按匹配食物每 100g 参考值 ≥ " + item.minimum + " " + item.unit + " 筛选" } });
-      } else sources.createDiv({ cls: "time-list-record-analysis-note", text: "暂无可确认的营养来源" });
-      sources.createDiv({ cls: "time-list-record-analysis-note", text: "依据已匹配食物的参考值，不代表实际摄入或达标情况。" });
-      this.renderFoodNutrition(box, food.words);
     }
   }
 
