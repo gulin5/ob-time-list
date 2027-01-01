@@ -1908,7 +1908,7 @@ class DailyTimeListPlugin extends Plugin {
     const allRecords = Object.entries(this.state.lifeRecords || {}).map(([date, record]) => ({ ...record, date }));
     const streak = calculateLifeStreak(allRecords, today);
     const quickStats = parent.createDiv({ cls: "time-list-life-overview-stats" });
-    this.renderLifeTrend(quickStats, days, "energy", "精力趋势", LIFE_ENERGY_LEVELS.map(([, label]) => label));
+    this.renderLifeCombinedTrend(quickStats, days);
     const routine = quickStats.createDiv({ cls: "time-list-life-routine", attr: { role: "group", "aria-label": "作息统计" } });
     for (const [label, count, icon, title] of [
       ["早起", summary.earlyWakeDays, "sunrise", "07:00 及之前起床"],
@@ -2000,6 +2000,23 @@ class DailyTimeListPlugin extends Plugin {
       row.createSpan({ text: `${count} 天` });
     }
     if (legacyNote) chart.createDiv({ cls: "time-list-life-chart-note", text: legacyNote });
+  }
+
+  renderLifeCombinedTrend(parent, days) {
+    const chart = parent.createDiv({ cls: "time-list-life-combined-trend" });
+    const heading = chart.createDiv({ cls: "time-list-life-combined-heading" });
+    heading.createEl("strong", { text: "作息与精力" });
+    const legend = heading.createDiv({ cls: "time-list-life-combined-legend" });
+    for (const [key, label] of [["sleep", "入睡"], ["wake", "起床"], ["energy", "精力"]]) {
+      const item = legend.createSpan({ cls: "time-list-life-combined-key time-list-life-combined-" + key });
+      item.createSpan({ cls: "time-list-life-combined-swatch", attr: { "aria-hidden": "true" } });
+      item.createSpan({ text: label });
+    }
+    if (!days.some(day => day.sleepTime || day.wakeTime || day.energy !== null)) {
+      chart.createDiv({ cls: "time-list-life-chart-empty", text: "本月还没有作息与精力记录" });
+      return;
+    }
+    chart.createDiv({ cls: "time-list-life-combined-svg" }).innerHTML = renderLifeCombinedTrendSvg(days);
   }
 
   renderLifeTrend(parent, days, key, title, labels) {
@@ -5275,6 +5292,9 @@ function buildLifeChartDays(records, month, today = todayKey()) {
       energy: level?.[3] ?? ({ low: 2, medium: 3, high: 4 })[record?.energy] ?? null,
       energyLabel: level?.[1] || (record?.energy ? `旧等级：${lifeLevelText(record.energy)}` : ""),
       energyState: record?.energyState || "",
+      sleepTime: record?.sleepTime || "",
+      wakeTime: record?.wakeTime || "",
+      sleepDate: record ? getLifeSleepDate(record) : "",
       emotions: record?.emotions || [],
       legacyMood: record?.mood || "",
     };
@@ -5300,6 +5320,68 @@ function calculateLifeWeekRate(records, today = todayKey()) {
     if (dates.has(shiftDateKey(today, -index))) completed += 1;
   }
   return { completed, total, percent: total ? Math.round(completed / total * 100) : 0 };
+}
+
+// One compact chart, two explicit scales. The overnight time axis is unwrapped
+// across midnight, while the five energy levels use the independent right axis.
+function renderLifeCombinedTrendSvg(days) {
+  const width = 320, height = 122, left = 31, right = 287, top = 8, bottom = 100;
+  const midpoint = 24 * 60;
+  const points = days.map(day => {
+    const sleep = timeToMinutes(day.sleepTime), wake = timeToMinutes(day.wakeTime);
+    return {
+      ...day,
+      sleep: !day.future && sleep >= 0 ? sleep + (day.sleepDate === day.date ? midpoint : 0) : null,
+      wake: !day.future && wake >= 0 ? wake + midpoint : null,
+      energy: !day.future && Number.isInteger(day.energy) && day.energy >= 1 && day.energy <= 5 ? day.energy : null,
+    };
+  });
+  const times = points.flatMap(p => [p.sleep, p.wake]).filter(v => v !== null);
+  const minTime = Math.min(20 * 60, ...times);
+  const maxTime = Math.max(36 * 60, ...times);
+  const step = maxTime - minTime > 24 * 60 ? 8 * 60 : maxTime - minTime > 16 * 60 ? 6 * 60 : 4 * 60;
+  const low = Math.floor(minTime / step) * step, high = Math.ceil(maxTime / step) * step;
+  const x = i => left + (right - left) * i / Math.max(1, points.length - 1);
+  const timeY = value => bottom - (value - low) / (high - low) * (bottom - top);
+  const energyY = value => bottom - (value - 1) / 4 * (bottom - top);
+  const n = value => value.toFixed(2);
+  const label = (px, py, text, anchor = "middle") => `<text x="${n(px)}" y="${n(py)}" text-anchor="${anchor}" dominant-baseline="middle" class="time-list-life-combined-axis">${escapeHtml(text)}</text>`;
+  const timeLabel = value => String(Math.floor(value / 60) % 24).padStart(2, "0") + ":00";
+  const grid = [];
+  for (let t = low; t <= high; t += step) {
+    const py = timeY(t);
+    grid.push(`<line x1="${left}" x2="${right}" y1="${n(py)}" y2="${n(py)}" class="time-list-life-svg-grid"/>`, label(left - 3, py, timeLabel(t), "end"));
+  }
+  for (const [index, name] of LIFE_ENERGY_LEVELS.map(([, name], index) => [index + 1, name])) grid.push(label(right + 3, energyY(index), name, "start"));
+  const dayLabels = points.map((day, index) => ({ index, day: Number(day.date.slice(8)) })).filter(({index, day}) => index === 0 || index === points.length - 1 || (day % 5 === 0 && index < points.length - 2));
+  for (const {index, day} of dayLabels) grid.push(label(x(index), 114, String(day)));
+  const paths = [], descriptions = [];
+  for (const [key, name, y, display] of [
+    ["sleep", "入睡", timeY, p => p.sleepTime + (p.sleepDate && p.sleepDate !== p.date ? "（前一晚）" : "")],
+    ["wake", "起床", timeY, p => p.wakeTime],
+    ["energy", "精力", energyY, p => p.energyLabel || LIFE_ENERGY_LEVELS[p.energy - 1][1]],
+  ]) {
+    let segment = [];
+    const cls = "time-list-life-combined-" + key;
+    const flush = () => {
+      if (segment.length > 1) paths.push(`<path data-series="${key}" class="${cls}" d="${segment.map(({px, py}, i) => (i ? "L" : "M") + n(px) + "," + n(py)).join(" ")}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`);
+      segment = [];
+    };
+    const markers = [];
+    points.forEach((point, index) => {
+      const value = point[key];
+      if (value === null) { flush(); return; }
+      const px = x(index), py = y(value);
+      segment.push({px, py});
+      const info = `${point.date} ${name}：${display(point)}`;
+      descriptions.push(info);
+      markers.push(`<circle data-series-point="${key}" class="${cls}" cx="${n(px)}" cy="${n(py)}" r="2" fill="currentColor"><title>${escapeHtml(info)}</title></circle>`);
+    });
+    flush();
+    paths.push(...markers);
+  }
+  const accessibility = "作息与精力每日变化，左轴时间、右轴精力等级，入睡按起床日所在记录显示，缺失日期断线。" + descriptions.join("；");
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(accessibility)}">${grid.join("")}${paths.join("")}</svg>`;
 }
 
 function renderLifeTrendSvg(points, title, labels) {

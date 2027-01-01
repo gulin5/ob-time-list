@@ -13,7 +13,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8") + `
-module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, hideMobileInputModal, InputModal, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
+module.exports.helpers = { normalizeLifeRecord, hasLifeRecord, buildLifeRecordBlock, parseLifeRecordBlock, buildLifeSummary, parseDiaryRecordBlock, replaceDiaryRecordBlock, parseHappinessRecordBlock, replaceHappinessRecordBlock, setupInputModalLayout, hideMobileInputModal, InputModal, addIconButton, todayKey, shiftDateKey, buildLifeChartDays, renderLifeCombinedTrendSvg, renderLifeTrendSvg, renderLifeDonutSvg, isValidLifeDate, calculateLifeStreak, calculateLifeWeekRate, renderRecordsPanel: recordsPanel.renderRecordsPanel };`, context);
 const Plugin = context.module.exports;
 const h = Plugin.helpers;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -517,7 +517,7 @@ test("图表按月逐日呈现，漏记保持空白，未来记录不进入图�
   assert.equal(h.isValidLifeDate("2023-02-29"), false);
 });
 
-test("生活概览顶部展示精力折线，连续打卡移入日历标题，不展示已记录天数", () => {
+test("生活概览顶部展示作息与精力三色折线，连续打卡移入日历标题，不展示已记录天数", () => {
   const plugin = new Plugin();
   const today = h.todayKey();
   plugin.settings = { dailyFolder: "Daily", dailyCheckins: [] };
@@ -528,11 +528,11 @@ test("生活概览顶部展示精力折线，连续打卡移入日历标题，�
   const render = () => { const root = new Element(); plugin.renderLife(root); return root; };
   const root = render();
   const overview = root.find((el) => el.options.cls === "time-list-life-overview-stats");
-  assert.ok(overview.find((el) => el.options.text === "精力趋势"));
+  assert.ok(overview.find((el) => el.options.text === "作息与精力"));
   assert.equal(overview.find((el) => el.options.text === "本周完成率"), undefined);
   assert.equal(overview.find((el) => el.options.cls === "time-list-life-week-progress"), undefined);
-  assert.ok(overview.find((el) => el.options.cls === "time-list-life-trend-svg").innerHTML.includes("充沛"));
-  assert.match(overview.find((el) => el.options.cls === "time-list-life-trend-svg").innerHTML, /viewBox="0 0 320 54"/);
+  assert.ok(overview.find((el) => el.options.cls === "time-list-life-combined-svg").innerHTML.includes("充沛"));
+  assert.match(overview.find((el) => el.options.cls === "time-list-life-combined-svg").innerHTML, /viewBox="0 0 320 122"/);
   assert.equal(overview.find((el) => el.options.text?.startsWith("连续打卡")), undefined);
   const calendar = root.find((el) => el.options.cls === "time-list-life-calendar-chart");
   assert.equal(calendar.find((el) => el.options.cls === "time-list-life-chart-note time-list-life-calendar-streak").options.text, "连续打卡 1 天");
@@ -1161,4 +1161,28 @@ test("配置文件变更后每日小事按钮与打卡统计同步重绘，不�
   assert.ok(root.find(el=>el.options.attr?.["aria-label"]===label+" 0 天"));
  }
  assert.deepEqual(plain(p.getLifeRecord(today).checkins),["写日记"]);
+});
+
+test("作息精力三色折线使用独立轴，跨午夜连续，漏记断开，未来不绘制",()=>{
+ const days=h.buildLifeChartDays([
+  {date:"2026-12-01",sleepTime:"23:50",wakeTime:"07:00",energyLevel:"full"},
+  {date:"2026-12-02",sleepTime:"00:10",wakeTime:"07:10",energyLevel:"average"},
+  {date:"2026-12-04",sleepTime:"22:00",wakeTime:"06:45",energyLevel:"good"},
+  {date:"2026-12-05",sleepTime:"22:20",wakeTime:"06:55",energyLevel:"good"},
+ ],"2026-12","2026-12-04");
+ assert.equal(days[0].sleepDate,"2026-11-30");
+ assert.equal(days[1].sleepDate,"2026-12-02");
+ const svg=h.renderLifeCombinedTrendSvg(days);
+ for(const key of ["sleep","wake","energy"]){
+  assert.equal((svg.match(new RegExp('data-series-point="'+key+'"','g'))||[]).length,3);
+  assert.equal((svg.match(new RegExp('data-series="'+key+'"','g'))||[]).length,1);
+ }
+ assert.match(svg,/23:50（前一晚）/);
+ assert.match(svg,/00:10/);
+ assert.match(svg,/左轴时间、右轴精力等级/);
+ assert.doesNotMatch(svg,/2026-12-05/);
+ const sleepYs=[...svg.matchAll(/data-series-point="sleep"[^>]*cy="([0-9.]+)"/g)].map(m=>Number(m[1]));
+ assert.ok(Math.abs(sleepYs[0]-sleepYs[1])<5);
+ assert.ok(sleepYs[1]<sleepYs[0]);
+ assert.doesNotMatch(svg,/NaN|Infinity/);
 });
