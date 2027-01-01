@@ -632,10 +632,6 @@
 .time-list-life-combined-svg { margin-top: 7px; }
 .time-list-life-combined-svg svg { display: block; width: 100%; height: auto; overflow: visible; }
 .time-list-life-combined-axis { fill: var(--text-muted); font-size: 10px; font-family: inherit; }
-.time-list-life-routine { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 0 10px; }
-.time-list-life-routine-item { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-muted); font-size: 11px; }
-.time-list-life-routine-item .time-list-inline-icon { color: var(--life-accent); flex-shrink: 0; }
-.time-list-life-routine-item strong { margin-left: auto; color: var(--text-normal); white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
 .time-list-life-calendar-streak { font-size: 11px; color: var(--text-muted); }
 .time-list-life-overview-stats .time-list-metric { border: 0; border-radius: 0; padding: 12px 4px; }
 .time-list-life-overview-stats .time-list-metric:first-child { border-right: 1px solid var(--background-modifier-border); }
@@ -660,6 +656,7 @@
 .time-list-emotion-animal { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .time-list-emotion-animal svg { display: block; overflow: visible; }
 .time-list-life-calendar-number { line-height: 13px; }
+.time-list-life-calendar-number.is-late-night { color: var(--text-error, #bd5350); }
 /* Emotion is the primary layer; the day number is a readable corner badge. */
 .time-list-life-section button.time-list-life-calendar-day.has-emotion { position: relative; }
 .time-list-life-calendar-day.has-emotion > .time-list-life-calendar-badge { position: absolute; inset: 0; width: auto; height: auto; z-index: 1; padding: 0 5px 5px 0; }
@@ -723,7 +720,6 @@
 .time-list-life-states .time-list-life-chip { flex: 1; flex-direction: column; }
 .time-list-life-states .time-list-life-chip-label { white-space: nowrap; }
 .time-list-life-states .time-list-life-chip-icon svg { width: 20px; height: 20px; }
-.time-list-life-routine { padding-top: 18px; border-top: 1px solid var(--background-modifier-border); }
 .time-list-life-sleep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .time-list-life-states > .time-list-life-sleep-checkin { grid-column:1 / -1; }
 .time-list-life-sleep-heading { display:flex; align-items:center; justify-content:space-between; }
@@ -736,7 +732,6 @@
 .time-list-life-sleep-cell { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .time-list-life-sleep-cell .time-list-life-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .time-list-life-sleep-cell button.time-list-life-chip { padding: 7px 4px; flex-direction: column; font-size: 11px; background: transparent; }
-.time-list-life-routine > .time-list-life-meals { margin-top: 16px; }
 .time-list-life-section .time-list-life-meals { gap: 0; }
 .time-list-life-meal { padding: 12px 0; border-top: 1px solid var(--background-modifier-border); }
 .time-list-life-meal > .time-list-life-choice-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 6px; }

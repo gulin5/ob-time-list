@@ -1909,16 +1909,7 @@ class DailyTimeListPlugin extends Plugin {
     const streak = calculateLifeStreak(allRecords, today);
     const quickStats = parent.createDiv({ cls: "time-list-life-overview-stats" });
     this.renderLifeCombinedTrend(quickStats, days);
-    const routine = quickStats.createDiv({ cls: "time-list-life-routine", attr: { role: "group", "aria-label": "作息统计" } });
-    for (const [label, count, icon, title] of [
-      ["早起", summary.earlyWakeDays, "sunrise", "07:00 及之前起床"],
-      ["熬夜", summary.lateSleepDays, "moon", "21:55 及之后或凌晨入睡，按入睡日期统计"],
-    ]) {
-      const item = routine.createDiv({ cls: "time-list-life-routine-item", attr: { title } });
-      appendInlineIcon(item, icon);
-      item.createSpan({ text: label });
-      item.createEl("strong", { text: count + " 天" });
-    }
+    const lateSleepDates = new Set(summary.lateSleepDates);
     const panel = parent.createDiv({ cls: "time-list-life-chart-panel time-list-life-chart-panel--checkins", attr: { role: "group", "aria-label": "打卡图表" } });
     const calendar = panel.createDiv({ cls: "time-list-life-calendar-chart" });
     const head = calendar.createDiv({ cls: "time-list-life-subhead" });
@@ -1933,7 +1924,8 @@ class DailyTimeListPlugin extends Plugin {
       const legacyLabel = lifeMoodText(day.legacyMood);
       const legacyIcon = { high: "joy", calm: "satisfaction", medium: "neutral", anxious: "anxiety", irritable: "anger", sad: "sadness", low: "disappointment" }[day.legacyMood];
       const icon = selectedEmotion?.[0] || legacyIcon;
-      const label = `${day.date}，${day.future ? "尚未到来" : day.hasRecord ? "有记录，点击查看" : "未记录，点击补记"}`;
+      const lateNight = !day.future && lateSleepDates.has(day.date);
+      const label = `${day.date}，${day.future ? "尚未到来" : day.hasRecord ? "有记录，点击查看" : "未记录，点击补记"}${lateNight ? "，熬夜" : ""}`;
       const emotionLabels = LIFE_EMOTION_OPTIONS.filter(([key]) => day.emotions.includes(key)).map(([, name]) => name);
       const title = emotionLabels.length ? `${label}，情绪：${emotionLabels.join("、")}` : legacyLabel ? `${label}，旧心情：${legacyLabel}` : label;
       const button = grid.createEl("button", { cls: `time-list-life-calendar-day${day.hasRecord ? " has-record" : ""}${icon ? " has-emotion" : ""}${day.date === selectedDate ? " is-selected" : ""}`, attr: { type: "button", "aria-label": label, "aria-pressed": String(day.date === selectedDate), "aria-current": day.date === today ? "date" : "false", title } });
@@ -1944,7 +1936,7 @@ class DailyTimeListPlugin extends Plugin {
       } else {
         badge.createSpan({ cls: "time-list-life-calendar-dot" });
       }
-      button.createSpan({ cls: "time-list-life-calendar-number", text: String(Number(day.date.slice(8))) });
+      button.createSpan({ cls: "time-list-life-calendar-number" + (lateNight ? " is-late-night" : ""), text: String(Number(day.date.slice(8))) });
       button.disabled = day.future;
       button.addEventListener("click", () => this.selectLifeDate(day.date, true));
     }
@@ -5548,6 +5540,7 @@ function buildLifeSummary(records, month = "") {
     shortestSleepMinutes: sleepMinutes.length ? Math.min(...sleepMinutes) : 0,
     longestSleepMinutes: sleepMinutes.length ? Math.max(...sleepMinutes) : 0,
     lateSleepDays,
+    lateSleepDates: [...lateSleepDates].sort(),
     adequateSleepDays,
     shortSleepDays,
     earlyWakeDays,
