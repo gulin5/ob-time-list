@@ -70,4 +70,17 @@ function aggregateFood(entries){
   });
   return {entries:entries.length,described,recognized,unclassified:described-recognized,missing:entries.length-described,categories,words};
 }
-module.exports = { classifyFood, aggregateFood };
+// Percentage share of category occurrences, not per-meal coverage. Use
+// largest remainders so integer display values total exactly 100%.
+function categoryShares(rows){
+  const total=rows.reduce((sum,row)=>sum+row.value,0);
+  if(!total)return [];
+  const scaled=rows.map((row,index)=>{
+    const exact=row.value/total*100,percent=Math.floor(exact);
+    return {row,index,percent,remainder:exact-percent};
+  });
+  const left=100-scaled.reduce((sum,row)=>sum+row.percent,0);
+  for(const row of [...scaled].sort((a,b)=>b.remainder-a.remainder||a.index-b.index).slice(0,left))row.percent++;
+  return scaled.map(({row,percent})=>({...row,percent}));
+}
+module.exports = { classifyFood, aggregateFood, categoryShares };

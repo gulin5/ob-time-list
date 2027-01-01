@@ -75,3 +75,10 @@ test("不把菜名中的调味词、零食或否定描述当作食材，也不�
  assert.equal(aggregateFood(["牛奶 牛奶 酸奶"]).categories[0].value,1);
  assert.equal(aggregateFood(["牛奶 牛奶 酸奶"]).categories[0].examples.length,2);
 });
+
+test("食物类别占比基于各类次数总和，整数显示合计 100%，无记录不绘制",()=>{
+ const {categoryShares}=require("../features/records/food-classification");
+ assert.deepEqual(categoryShares([{label:"肉禽类",value:1},{label:"奶类",value:1}]).map(row=>row.percent),[50,50]);
+ assert.deepEqual(categoryShares([{label:"A",value:1},{label:"B",value:1},{label:"C",value:1}]).map(row=>row.percent),[34,33,33]);
+ assert.deepEqual(categoryShares([]),[]);
+});

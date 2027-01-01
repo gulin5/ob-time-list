@@ -2291,11 +2291,16 @@
 .time-list-record-analysis-mini span { color:var(--text-muted); font-size:10px; line-height:1.4; }
 @container(max-width:315px) { .time-list-record-analysis-ring-layout { grid-template-columns:minmax(70px,85px) minmax(0,1fr); gap:8px; } .time-list-record-analysis-ring-center strong { font-size:12px; } .time-list-record-analysis-legend-row { gap:3px; } .time-list-record-analysis-legend-row strong { font-size:9px; } }
 
-.time-list-record-analysis-progress { display:grid; gap:10px; margin:4px 0 5px; }
-.time-list-record-analysis-progress-label { display:flex; align-items:baseline; justify-content:space-between; gap:7px; font-size:11px; }
-.time-list-record-analysis-progress-label strong { color:var(--text-muted); font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
-.time-list-record-analysis-progress-row .time-list-review-track { height:6px; margin-top:4px; }
-.time-list-record-analysis-food-examples { font-size:10px; color:var(--text-muted); line-height:1.4; margin-top:3px; overflow-wrap:anywhere; }
+/* Compact food analysis: one short row per food category. */
+.time-list-record-analysis-diet-actions { display:flex; align-items:center; gap:4px; flex:none; }
+.time-list-record-analysis-diet-actions .time-list-nutrition-edit { min-height:24px; width:28px; height:28px; padding:0; }
+.time-list-record-analysis-diet-actions .time-list-nutrition-edit svg { width:15px; height:15px; }
+.time-list-food-category-title { margin:8px 0 4px; }
+.time-list-food-category-list { display:grid; gap:3px; min-width:0; }
+.time-list-food-category-row { display:grid; grid-template-columns:56px minmax(0,1fr) 29px; align-items:center; gap:6px; min-width:0; font-size:10px; line-height:1.3; }
+.time-list-food-category-label { min-width:0; white-space:nowrap; }
+.time-list-food-category-row .time-list-review-track { height:5px; margin-top:0; }
+.time-list-food-category-percent { text-align:right; font-variant-numeric:tabular-nums; color:var(--text-muted); }
 
 .time-list-record-month-cell .time-list-calendar-date-with-icon { display:flex; align-items:center; justify-content:center; gap:3px; min-width:0; }
 .time-list-calendar-bowel-icon { display:inline-block; font-size:11px; line-height:1; flex:none; }
@@ -2467,19 +2472,6 @@
   content: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
 }
 
-
-/* Optional, local nutrition reference. Collapsed by default on small screens. */
-.time-list-food-nutrition { margin-top:10px; border-top:1px solid var(--background-modifier-border); padding-top:8px; min-width:0; }
-.time-list-food-nutrition summary { cursor:pointer; color:var(--text-muted); font-size:11px; }
-.time-list-food-nutrition-tools { display:flex; align-items:center; gap:6px; margin:8px 0 6px; }
-.time-list-food-nutrition-tools input { flex:1; min-width:0; width:100%; }
-.time-list-food-nutrition-tools button { flex:none; font-size:11px; }
-.time-list-food-nutrition > select { width:100%; max-width:100%; min-width:0; }
-.time-list-food-nutrition-reference { margin-top:8px; font-size:12px; overflow-wrap:anywhere; }
-.time-list-food-nutrition-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:8px 0; }
-.time-list-food-nutrition-grid > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
-.time-list-food-nutrition-grid span { font-size:10px; color:var(--text-muted); }
-.time-list-food-nutrition-grid strong { font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
 
 .time-list-review-nutrient-chips { min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:baseline; gap:3px; }
 .time-list-review-nutrient-chips > span { flex:none; white-space:nowrap; border:1px solid var(--background-modifier-border); border-radius:4px; padding:0 4px; color:var(--life-accent,#557c69); font-size:10px; line-height:1.4; }

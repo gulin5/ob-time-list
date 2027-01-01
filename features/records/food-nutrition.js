@@ -60,6 +60,7 @@ function template(rows=defaults()){
     "本表为每 100 g 可食部的营养参考值，不代表一次用餐实际摄入。生熟、加工状态、配方和用油不同会有差异。未知数据留空，0 表示来源明确记录为零。",
     "保留表头和列顺序；可添加、编辑或删除食物行，别名用顿号分隔，名称区分不同生熟状态。注明数据来源。文档存在时以此表为准；未创建时使用内置参考。",
     "内置来源：USDA FoodData Central SR Legacy (April 2018)，CC0。https://fdc.nal.usda.gov/download-datasets/",
+    "总结页营养来源筛选门槛（每 100g，仅作参考）：" + SOURCE_THRESHOLDS.map(item=>item.name+" ≥ "+item.minimum+" "+item.unit).join("、") + "。不代表摄入量或是否达标。",
     "",
     row(HEAD), row(HEAD.map(()=>"---")),
   ];

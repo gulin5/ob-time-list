@@ -659,58 +659,6 @@ class DailyTimeListPlugin extends Plugin {
     } catch (error) { notice(error.message); }
   }
 
-  renderFoodNutrition(parent, recordedWords = []) {
-    const rows = this.foodNutritionRows || foodNutrition.defaults();
-    const box = parent.createEl("details", { cls: "time-list-food-nutrition" });
-    box.createEl("summary", { text: "食物营养参考（每 100g）" });
-    let initialized = false;
-    const open = () => {
-      if (initialized || !box.open) return;
-      initialized = true;
-      const tools = box.createDiv({ cls: "time-list-food-nutrition-tools" });
-      const query = tools.createEl("input", { attr: { type: "search", placeholder: "搜索食物，如西兰花", "aria-label": "搜索食物营养" } });
-      const edit = tools.createEl("button", { text: "编辑营养库", attr: { type: "button" } });
-      edit.addEventListener("click", () => void this.openFoodNutrition());
-      const picker = box.createEl("select", { attr: { "aria-label": "选择食物营养参考" } });
-      const reference = box.createDiv({ cls: "time-list-food-nutrition-reference" });
-      const detail = row => {
-        reference.empty();
-        if (!row) {
-          reference.createDiv({ cls: "time-list-record-analysis-note", text: "请选择对应食物及生熟状态。没有匹配时不估算。" });
-          return;
-        }
-        reference.createEl("strong", { text: row.name + " · 每 100g 可食部" });
-        reference.createDiv({ cls: "time-list-record-analysis-note", text: row.state });
-        const grid = reference.createDiv({ cls: "time-list-food-nutrition-grid" });
-        foodNutrition.NUTRIENTS.forEach(([name,unit],i) => {
-          if (row.numbers[i] == null) return;
-          const cell = grid.createDiv();
-          cell.createSpan({ text: name });
-          cell.createEl("strong", { text: String(row.numbers[i]) + " " + unit });
-        });
-        if (row.numbers.some(number=>number==null)) reference.createDiv({ cls: "time-list-record-analysis-note", text: "未记录的营养素不按零处理。" });
-        reference.createDiv({ cls: "time-list-record-analysis-note", text: "来源：" + row.source });
-        reference.createDiv({ cls: "time-list-record-analysis-note", text: "参考值，不代表本次实际摄入；不自动计入热量。" });
-      };
-      const rebuild = () => {
-        const matches = foodNutrition.search(rows, query.value, recordedWords);
-        const old = picker.value;
-        picker.empty();
-        picker.createEl("option", { text: matches.length ? "选择具体食物/状态" : "未找到匹配食物", attr: { value: "" } });
-        for (const row of matches) picker.createEl("option", { text: row.name, attr: { value: row.name } });
-        picker.value = matches.some(row => row.name === old) ? old : "";
-        detail(matches.find(row => row.name === picker.value));
-      };
-      query.addEventListener("input", rebuild);
-      picker.addEventListener("change", () => detail(rows.find(row => row.name === picker.value)));
-      if (this.foodNutritionError) box.createDiv({ cls: "time-list-record-analysis-note", text: "营养库文档有误，暂用内置参考：" + this.foodNutritionError });
-      box.createDiv({ cls: "time-list-record-analysis-note", text: "来源筛选门槛（每 100g，仅作参考）：" + foodNutrition.SOURCE_THRESHOLDS.map(item=>item.name+" ≥ "+item.minimum+" "+item.unit).join("、") + "。无匹配不等于没有摄入。" });
-      rebuild();
-    };
-    box.addEventListener("toggle", open);
-    return box;
-  }
-
   getExpenseConfigPath() {
     const explicit = normalizeFileInput(this.settings.expenseConfigFile);
     const folder = normalizeFolderInput(this.settings.dailyFolder);
@@ -2529,19 +2477,6 @@ class DailyTimeListPlugin extends Plugin {
         }
       });
     };
-    const progress=(box,rows,total,formatter,colors)=>{
-      if(!rows.length){note(box,"暂无评价");return;}
-      const list=box.createDiv({cls:"time-list-record-analysis-progress"});
-      rows.forEach((row,i)=>{
-        const item=list.createDiv({cls:"time-list-record-analysis-progress-row"});
-        const label=item.createDiv({cls:"time-list-record-analysis-progress-label"});
-        label.createSpan({text:row.label});
-        label.createEl("strong",{text:formatter(row)+" · "+formatPercent(row.value,total)});
-        const track=item.createDiv({cls:"time-list-review-track",attr:{role:"progressbar","aria-label":row.label,"aria-valuemin":"0","aria-valuemax":"100","aria-valuenow":String(total?Math.round(row.value/total*100):0)}});
-        track.createDiv({cls:"time-list-review-fill",attr:{style:"width:"+(total?row.value/total*100:0)+"%;background:"+color(row,i,colors)}});
-        if(row.examples?.length)item.createDiv({cls:"time-list-record-analysis-food-examples",text:row.examples.join("、")});
-      });
-    };
     const trend=(box,daily,peak,formatter,stacked=false)=>{
       if(!daily.some(day=>day.amount!==null)){note(box,"暂无记录");return;}
       const detail=note(box,"点击日期查看记录");
@@ -2684,20 +2619,33 @@ class DailyTimeListPlugin extends Plugin {
     const sportMonth=getDatesInMonth(this.summaryMonth).map(date=>sportByDate.get(date)||{date,minutes:null});
     sportBars(sport,sportMonth);
     if(data.stepDays)mini(sport,[["日均步数 · "+data.stepDays+" 天",Math.round(data.steps/data.stepDays)+" 步"]]);
-    const diet=section("饮食概览","utensils");
-    ring(diet,data.sources.map(row=>({...row,label:lifeMealSourceText(row.label)})),data.meals,data.meals+" 餐","已记录 / "+data.possibleMeals+" 餐",row=>row.value+" 餐");
-    diet.createDiv({cls:"time-list-record-analysis-subtitle",text:"食物类别"});
-    const foods=data.food;
-    if(!foods.described)note(diet,"填写吃了什么后，这里会归纳食物类别。");
-    else {
-      note(diet,"已识别 "+foods.recognized+" / "+foods.described+" 条食物记录，含加餐");
-      if(foods.categories.length)progress(diet,foods.categories,foods.described,row=>row.value+" 次",row=>row.color);
-      else note(diet,"暂未识别到具体食物。");
-      if(foods.unclassified)note(diet,foods.unclassified+" 条内容未识别，不推测其中的食材。");
-      note(diet,"同一条可计入多类，次数不代表份量。");
+    const diet=body.createDiv({cls:"time-list-record-analysis-section"});
+    const dietHead=this.renderReviewHeader(diet,"饮食概览","utensils");
+    const actions=dietHead.createDiv({cls:"time-list-record-analysis-diet-actions"});
+    const dominant=data.qualities[0],tied=dominant&&data.qualities[1]?.value===dominant.value;
+    if(dominant){
+      const key=tied?"mixed":dominant.label;
+      const face={balanced:"smile",lowVeg:"leaf",lowProtein:"egg",heavy:"flame",quick:"sandwich",mixed:"meh"}[key]||"meh";
+      const description=tied?"多种饮食评价并列":lifeMealQualityText(key)+" "+formatPercent(dominant.value,data.rated);
+      const badge=actions.createSpan({cls:"time-list-food-quality-face is-"+key,attr:{role:"img",title:description,"aria-label":description}});
+      appendInlineIcon(badge,face);
     }
-    if(foods.missing)note(diet,foods.missing+" 餐未填写吃了什么。");
-    this.renderFoodNutrition(diet, foods.words);
+    const editNutrition=addIconButton(actions,"pencil","编辑营养库",()=>this.openFoodNutrition(),"time-list-nutrition-edit");
+    editNutrition.setAttribute("title",this.foodNutritionError ? "营养库文档有误，点击核对："+this.foodNutritionError : "编辑食物营养参考（每 100g）");
+    ring(diet,data.sources.map(row=>({...row,label:lifeMealSourceText(row.label)})),data.meals,data.meals+" 餐","已记录 / "+data.possibleMeals+" 餐",row=>row.value+" 餐");
+    const foods=data.food.categories;
+    if(foods.length){
+      diet.createDiv({cls:"time-list-record-analysis-subtitle time-list-food-category-title",text:"食物类别"});
+      const shares=foodClassification.categoryShares(foods);
+      const list=diet.createDiv({cls:"time-list-food-category-list",attr:{title:"按已识别食物类别出现次数占比计算，不代表食物重量或营养摄入量"}});
+      for(const row of shares){
+        const item=list.createDiv({cls:"time-list-food-category-row"});
+        item.createSpan({text:row.label,cls:"time-list-food-category-label"});
+        const track=item.createDiv({cls:"time-list-review-track",attr:{role:"progressbar","aria-label":row.label,"aria-valuemin":"0","aria-valuemax":"100","aria-valuenow":String(row.percent)}});
+        track.createDiv({cls:"time-list-review-fill",attr:{style:"width:"+row.percent+"%;background:"+row.color}});
+        item.createSpan({cls:"time-list-food-category-percent",text:row.percent+"%"});
+      }
+    }
     const calories=[];
     if(data.calorieMeals)calories.push(["已记热量 · "+data.calorieMeals+" 餐",decimal(data.calories)+" kcal"]);
     if(data.fullDays)calories.push(["完整三餐日均 · "+data.fullDays+" 天",decimal(data.fullCalories/data.fullDays)+" kcal"]);
@@ -7912,7 +7860,20 @@ function aggregateFood(entries){
   });
   return {entries:entries.length,described,recognized,unclassified:described-recognized,missing:entries.length-described,categories,words};
 }
-return { classifyFood, aggregateFood };
+// Percentage share of category occurrences, not per-meal coverage. Use
+// largest remainders so integer display values total exactly 100%.
+function categoryShares(rows){
+  const total=rows.reduce((sum,row)=>sum+row.value,0);
+  if(!total)return [];
+  const scaled=rows.map((row,index)=>{
+    const exact=row.value/total*100,percent=Math.floor(exact);
+    return {row,index,percent,remainder:exact-percent};
+  });
+  const left=100-scaled.reduce((sum,row)=>sum+row.percent,0);
+  for(const row of [...scaled].sort((a,b)=>b.remainder-a.remainder||a.index-b.index).slice(0,left))row.percent++;
+  return scaled.map(({row,percent})=>({...row,percent}));
+}
+return { classifyFood, aggregateFood, categoryShares };
 
 })();
 
@@ -7987,6 +7948,7 @@ function template(rows=defaults()){
     "本表为每 100 g 可食部的营养参考值，不代表一次用餐实际摄入。生熟、加工状态、配方和用油不同会有差异。未知数据留空，0 表示来源明确记录为零。",
     "保留表头和列顺序；可添加、编辑或删除食物行，别名用顿号分隔，名称区分不同生熟状态。注明数据来源。文档存在时以此表为准；未创建时使用内置参考。",
     "内置来源：USDA FoodData Central SR Legacy (April 2018)，CC0。https://fdc.nal.usda.gov/download-datasets/",
+    "总结页营养来源筛选门槛（每 100g，仅作参考）：" + SOURCE_THRESHOLDS.map(item=>item.name+" ≥ "+item.minimum+" "+item.unit).join("、") + "。不代表摄入量或是否达标。",
     "",
     row(HEAD), row(HEAD.map(()=>"---")),
   ];
