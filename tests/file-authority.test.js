@@ -58,10 +58,10 @@ test("自定义打卡项目保存设置，重启后恢复，移除不删除历�
   const note = h.buildLifeRecordBlock({ checkins: ["阅读"], footBath: true }, date);
   const env = await ready(setup({ [dailyPath]: note }));
   await env.plugin.saveDailyCheckins([" 阅读 ", "阅读", "喝水", "泡脚", "", null]);
-  assert.deepEqual(env.stored().settings.dailyCheckins, ["阅读", "喝水"]);
+  assert.deepEqual(env.stored().settings.dailyCheckins, ["阅读", "喝水", "泡脚"]);
   await env.plugin.loadPluginData();
   await env.plugin.reloadFileState();
-  assert.deepEqual(plain(env.plugin.settings.dailyCheckins), ["阅读", "喝水"]);
+  assert.deepEqual(plain(env.plugin.settings.dailyCheckins), ["阅读", "喝水", "泡脚"]);
   await env.plugin.saveDailyCheckins(["喝水"]);
   assert.equal(env.files.get(dailyPath), note);
   assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), ["阅读"]);
@@ -73,7 +73,7 @@ test("固定打卡文件读取列表，勾选只写日记，文件外部修改�
   const env = await ready(setup({ [source]: template, [dailyPath]: taskNote([task()]) }, {
     storageVersion: 2, settings: { dailyFolder: "Daily", lifeCheckinFile: source, dailyCheckins: ["旧选项"] },
   }));
-  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["阅读", "喝水", "拉伸"]);
+  assert.deepEqual(plain(env.plugin.getLifeCheckinOptions()), ["阅读", "喝水", "拉伸", "泡脚"]);
   assert.deepEqual(plain(env.plugin.getLifeRecord(date).checkins), []);
   await env.plugin.updateLifeCheckin(date, (record) => { record.checkins = ["阅读"]; });
   assert.equal(env.files.get(source), template);
@@ -826,4 +826,32 @@ test("日记保存复用未变化的营养库，手动刷新和文档修改事�
  env.files.set(configPath,n.template([{...entry,numbers:[30,...entry.numbers.slice(1)]}]));
  await p.refreshToday();assert.equal(reads,3);
  assert.equal(p.foodNutritionRows[0].numbers[0],30);
+});
+
+test("每日小事直接刷新配置文件，漏掉移动端修改事件仍能刷新且不重读历史", async () => {
+  const source = "Daily/daily action.md";
+  const note = h.buildLifeRecordBlock({ checkins: ["写日记"] }, date);
+  const env = await ready(setup({ [source]: "- 写日记\n- 防晒", [dailyPath]: note }, {
+    storageVersion: 2, settings: { dailyFolder: "Daily", lifeCheckinFile: source },
+  }));
+  const p = env.plugin;
+  p.currentTab = "life";
+  let renders = 0, fullReloads = 0;
+  p.render = () => { renders++; };
+  p.reloadFileState = async () => { fullReloads++; };
+  env.files.set(source, "- 写日记\n- 泡脚\n- 运动");
+  p.handleVaultChange(env.asFile(source));
+  await p.lifeCheckinRefreshPromise;
+  assert.deepEqual(plain(p.getLifeCheckinOptions()), ["写日记", "泡脚", "运动"]);
+  assert.equal(renders, 1);
+  assert.equal(fullReloads, 0);
+  env.files.set(source, "- 午睡");
+  await p.refreshLifeCheckinOptions(); // visible-page fallback, no vault event
+  assert.deepEqual(plain(p.getLifeCheckinOptions()), ["午睡"]);
+  assert.equal(renders, 2);
+  await p.refreshLifeCheckinOptions();
+  assert.equal(renders, 2);
+  assert.equal(fullReloads, 0);
+  assert.equal(env.files.get(dailyPath), note);
+  assert.deepEqual(plain(p.getLifeRecord(date).checkins), ["写日记"]);
 });

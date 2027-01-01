@@ -620,6 +620,10 @@
 .time-list-life-date-nav button:disabled { opacity: .3; cursor: default; }
 .time-list-life-chart-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--background-modifier-border); }
 .time-list-life-overview-stats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 8px; border-bottom: 1px solid var(--background-modifier-border); padding: 3px 2px 4px; }
+.time-list-life-routine { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 0 10px; }
+.time-list-life-routine-item { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-muted); font-size: 11px; }
+.time-list-life-routine-item .time-list-inline-icon { color: var(--life-accent); flex-shrink: 0; }
+.time-list-life-routine-item strong { margin-left: auto; color: var(--text-normal); white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
 .time-list-life-calendar-streak { font-size: 11px; color: var(--text-muted); }
 .time-list-life-overview-stats .time-list-metric { border: 0; border-radius: 0; padding: 12px 4px; }
 .time-list-life-overview-stats .time-list-metric:first-child { border-right: 1px solid var(--background-modifier-border); }

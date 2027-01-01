@@ -897,6 +897,12 @@ class DailyTimeListPlugin extends Plugin {
   startTicker() {
     this.stopTicker();
     this.timerHandle = window.setInterval(() => {
+      // Mobile sync can update the note without a timely vault modify event.
+      // Recheck just the small configuration while the life page is visible.
+      if (this.currentTab === "life" && this.view && !this.view.contentEl?.ownerDocument?.hidden &&
+          Date.now() - (this.lastLifeCheckinRefreshAt || 0) >= 5000) {
+        void this.refreshLifeCheckinOptions();
+      }
       if (this.expenseRunDate !== todayKey()) { this.expenseRunDate = todayKey(); void this.generateRecurringExpenses(); }
       if (this.state.activePomodoro) {
         if (this.currentTab === "life" || this.currentTab === "diary" || this.currentTab === "records" || this.currentTab === "summary") {
@@ -927,10 +933,14 @@ class DailyTimeListPlugin extends Plugin {
     else { this.invalidateDailyNoteCache(file.path); if (oldPath) this.invalidateDailyNoteCache(oldPath); }
     const checkinPath = normalizeFileInput(this.settings.lifeCheckinFile);
     const isCheckinFile = checkinPath && [file.path, oldPath].includes(checkinPath);
+    if (isCheckinFile) void this.refreshLifeCheckinOptions();
     const configPath = normalizeFileInput(this.settings.exerciseConfigFile);
     const isConfigFile = configPath && [file.path, oldPath].includes(configPath);
     const expensePath = this.getExpenseConfigPath();
     const isExpenseConfig = expensePath && [file.path, oldPath].includes(expensePath);
+    if (isCheckinFile && !isConfigFile && !isExpenseConfig &&
+        !(this.getFoodNutritionPath() && [file.path, oldPath].includes(this.getFoodNutritionPath())) &&
+        !inferDateKeyFromFile(file) && !inferDateKeyFromFile({ path: oldPath })) return;
     if (!isFolder && !isCheckinFile && !isConfigFile && !isExpenseConfig && !this.isDailyNoteScopedFile(file) && !this.isDailyNoteScopedFile({ path: oldPath })) return;
     for (const [key, draft] of this.diaryDrafts || []) {
       if (!draft.dirty && !draft.saving && !draft.loading && !draft.happinessSaving && !this.isVisibleDiaryDraft(key, draft)) this.diaryDrafts.delete(key);
@@ -1027,6 +1037,7 @@ class DailyTimeListPlugin extends Plugin {
     addIconButton(tabs, "heart-pulse", "生活", () => {
       this.currentTab = "life";
       this.render();
+      void this.refreshLifeCheckinOptions();
     }, this.currentTab === "life" ? "is-active" : "");
 
     this.renderPomodoro(wrapper);
@@ -1521,7 +1532,7 @@ class DailyTimeListPlugin extends Plugin {
     const pageTabs = section.createDiv({ cls: "time-list-life-page-tabs", attr: { role: "tablist", "aria-label": "生活打卡页面" } });
     for (const [key, label] of [["checkin", "打卡"], ["overview", "概览"]]) {
       const tab = pageTabs.createEl("button", { text: label, cls: activePage === key ? "is-active" : "", attr: { type: "button", role: "tab", "aria-selected": String(activePage === key) } });
-      tab.addEventListener("click", () => { this.lifePage = key; this.render(); });
+      tab.addEventListener("click", () => { this.lifePage = key; this.render(); void this.refreshLifeCheckinOptions(); });
     }
     const checkinPage = section.createDiv({ cls: `time-list-life-page time-list-life-page--checkin${activePage === "checkin" ? " is-active" : ""}` });
     const checkin = checkinPage.createDiv({ cls: "time-list-summary-card time-list-life-checkin" });
@@ -1898,6 +1909,16 @@ class DailyTimeListPlugin extends Plugin {
     const streak = calculateLifeStreak(allRecords, today);
     const quickStats = parent.createDiv({ cls: "time-list-life-overview-stats" });
     this.renderLifeTrend(quickStats, days, "energy", "精力趋势", LIFE_ENERGY_LEVELS.map(([, label]) => label));
+    const routine = quickStats.createDiv({ cls: "time-list-life-routine", attr: { role: "group", "aria-label": "作息统计" } });
+    for (const [label, count, icon, title] of [
+      ["早起", summary.earlyWakeDays, "sunrise", "07:00 及之前起床"],
+      ["熬夜", summary.lateSleepDays, "moon", "21:55 及之后或凌晨入睡，按入睡日期统计"],
+    ]) {
+      const item = routine.createDiv({ cls: "time-list-life-routine-item", attr: { title } });
+      appendInlineIcon(item, icon);
+      item.createSpan({ text: label });
+      item.createEl("strong", { text: count + " 天" });
+    }
     const panel = parent.createDiv({ cls: "time-list-life-chart-panel time-list-life-chart-panel--checkins", attr: { role: "group", "aria-label": "打卡图表" } });
     const calendar = panel.createDiv({ cls: "time-list-life-calendar-chart" });
     const head = calendar.createDiv({ cls: "time-list-life-subhead" });
@@ -1940,8 +1961,6 @@ class DailyTimeListPlugin extends Plugin {
       const legacy = [
         { label:"运动", count:summary.exerciseDays },
         { label:"泡脚", count:summary.footBathDays },
-        { label:"早起", count:summary.earlyWakeDays },
-        { label:"熬夜", count:summary.lateSleepDays, warning:true },
       ];
       for(const row of legacy)if(row.count>0&&!shown.has(row.label))rows.push(row);
     }
@@ -2071,6 +2090,27 @@ class DailyTimeListPlugin extends Plugin {
       this.exerciseConfig = null;
       this.exerciseConfigError = error.message;
     }
+  }
+
+  refreshLifeCheckinOptions() {
+    this.lastLifeCheckinRefreshAt = Date.now();
+    if (!normalizeFileInput(this.settings.lifeCheckinFile)) return Promise.resolve();
+    this.lifeCheckinRefreshRequested = true;
+    if (this.lifeCheckinRefreshPromise) return this.lifeCheckinRefreshPromise;
+    const operation = this.queueFileOperation(async () => {
+      while (this.lifeCheckinRefreshRequested) {
+        this.lifeCheckinRefreshRequested = false;
+        const before = JSON.stringify([this.lifeCheckinSourcePath, this.fileDailyCheckins, this.lifeCheckinFileError]);
+        await this.loadLifeCheckinOptions();
+        const after = JSON.stringify([this.lifeCheckinSourcePath, this.fileDailyCheckins, this.lifeCheckinFileError]);
+        if (before !== after && this.currentTab === "life") this.render();
+      }
+    });
+    const pending = operation.catch(error => console.warn("Life check-in configuration refresh failed", error)).finally(() => {
+      if (this.lifeCheckinRefreshPromise === pending) this.lifeCheckinRefreshPromise = null;
+    });
+    this.lifeCheckinRefreshPromise = pending;
+    return pending;
   }
 
   async loadLifeCheckinOptions() {
@@ -5016,7 +5056,7 @@ function normalizeDailyCheckins(value) {
   return [...new Set((Array.isArray(value) ? value : [])
     .filter((name) => typeof name === "string")
     .map((name) => name.replace(/[\r\n]+/g, " ").trim())
-    .filter((name) => name && !["运动", "泡脚"].includes(name)))];
+    .filter(Boolean))];
 }
 
 function isLifeExerciseDone(record) {

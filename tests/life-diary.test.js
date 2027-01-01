@@ -1120,7 +1120,45 @@ test("当前月打卡天数仅显示配置文件四项，旧项目保留在历�
  assert.ok(current.find(el=>el.options.attr?.["aria-label"]==="写日记 1 天"));
  assert.ok(current.find(el=>el.options.attr?.["aria-label"]==="防晒 0 天"));
  p.lifeMonth=previousMonth;
- assert.deepEqual(labels(render()),["写日记","防晒","泡沫滚轴","午睡","历史旧项目","运动","泡脚","早起"]);
+ assert.deepEqual(labels(render()),["写日记","防晒","泡沫滚轴","午睡","历史旧项目","运动","泡脚"]);
  assert.ok(p.getLifeRecord(today).checkins.includes("历史旧项目"));
  assert.equal(p.getLifeRecord(oldDate).footBath,true);
+ const routine=render().find(el=>el.options.attr?.["aria-label"]==="作息统计");
+ assert.equal(routine.children[0].find(el=>el.tag==="strong").options.text,"1 天");
+});
+
+test("作息统计独立于打卡文件，早起按起床日、熬夜按入睡日",()=>{
+ const p=new Plugin(), month="2026-12";
+ p.settings={dailyFolder:"Daily",lifeCheckinFile:"Daily/daily action.md"};
+ p.lifeCheckinSourcePath=p.settings.lifeCheckinFile;p.fileDailyCheckins=["午睡"];
+ p.lifeDrafts=new Map();p.lifeMonth=month;
+ p.state={lifeRecords:{
+  "2026-12-01":h.normalizeLifeRecord({sleepTime:"22:54",wakeTime:"07:00"}),
+  "2026-12-02":h.normalizeLifeRecord({sleepTime:"21:55",wakeTime:"07:01"}),
+  "2026-12-03":h.normalizeLifeRecord({sleepTime:"21:54",wakeTime:"06:59"}),
+  "2027-01-01":h.normalizeLifeRecord({sleepTime:"22:11",wakeTime:"07:14"}),
+ }};
+ const root=new Element();p.renderLifeOverview(root,"2026-12-02");
+ const routine=root.find(el=>el.options.attr?.["aria-label"]==="作息统计");
+ assert.deepEqual(routine.children.map(el=>el.find(child=>child.tag==="strong").options.text),["2 天","2 天"]);
+});
+
+test("配置文件变更后每日小事按钮与打卡统计同步重绘，不删除之前的完成记录", async ()=>{
+ const p=new Plugin(), today=h.todayKey(), source="Daily/daily action.md";
+ p.settings={dailyFolder:"Daily",lifeCheckinFile:source};
+ p.currentTab="life";p.lifeMonth=today.slice(0,7);p.lifeDrafts=new Map();
+ p.state={lifeRecords:{[today]:h.normalizeLifeRecord({checkins:["写日记"]})}};
+ let text="- 写日记\n- 防晒", root;
+ p.app={vault:{getAbstractFileByPath:()=>({path:source,extension:"md"}),read:async()=>text}};
+ p.render=()=>{root=new Element();p.renderLife(root);};
+ await p.refreshLifeCheckinOptions();
+ assert.ok(root.find(el=>el.tag==="button"&&el.options.attr?.["aria-label"]==="写日记"));
+ text="- 午睡\n- 泡脚";
+ await p.refreshLifeCheckinOptions();
+ assert.equal(root.find(el=>el.tag==="button"&&el.options.attr?.["aria-label"]==="写日记"),undefined);
+ for(const label of ["午睡","泡脚"]){
+  assert.ok(root.find(el=>el.tag==="button"&&el.options.attr?.["aria-label"]===label));
+  assert.ok(root.find(el=>el.options.attr?.["aria-label"]===label+" 0 天"));
+ }
+ assert.deepEqual(plain(p.getLifeRecord(today).checkins),["写日记"]);
 });
