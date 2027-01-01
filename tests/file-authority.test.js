@@ -739,7 +739,14 @@ test("饮食概览表情来自均衡评价，食物类别只显示占比，铅�
  }
  const before=env.files.get(dailyPath);p.summaryMonth=date.slice(0,7);
  const root=new Element();p.renderRecordAnalysis(root,"exercise");
- assert.ok(root.all(el=>el.props.cls==="time-list-food-quality-face is-balanced").length===1);
+ const heading=root.all(el=>el.props.cls==="time-list-food-category-heading")[0];
+ assert.ok(heading);assert.equal(heading.children[0].props.text,"食物类别");
+ assert.equal(heading.children[1].props.cls,"time-list-food-quality-face is-balanced");
+ assert.equal(root.all(el=>el.props.cls==="time-list-food-quality-face is-balanced").length,1);
+ const center=root.all(el=>el.props.cls==="time-list-record-analysis-ring-center")[0];
+ assert.deepEqual(center.children.map(el=>el.props.text),["1 餐","已记录"]);
+ const actions=root.all(el=>el.props.cls==="time-list-record-analysis-diet-actions")[0];
+ assert.equal(actions.all(el=>el.props.cls?.includes("time-list-food-quality-face")).length,0);
  const list=root.all(el=>el.props.cls==="time-list-food-category-list")[0];
  assert.ok(list);assert.deepEqual(list.all(el=>el.props.cls==="time-list-food-category-percent").map(el=>el.props.text),["50%","50%"]);
  assert.equal(list.all(el=>el.props.text==="牛肉"||el.props.text==="牛奶").length,0);
@@ -750,6 +757,13 @@ test("饮食概览表情来自均衡评价，食物类别只显示占比，铅�
  assert.equal(opened,"Daily/daily nutrition.md");
  assert.equal(env.files.get(dailyPath),before);
  assert.equal(p.getLifeRecord(date).meals.breakfast.calories,undefined);
+ // Unknown food should retain its quality icon without creating an empty category section.
+ const unknown=await ready(setup({[dailyPath]:h.buildLifeRecordBlock({meals:{breakfast:{source:"home",quality:"balanced",food:"盒饭"}}},date)}));
+ unknown.plugin.summaryMonth=date.slice(0,7);
+ const unknownRoot=new Element();unknown.plugin.renderRecordAnalysis(unknownRoot,"exercise");
+ assert.equal(unknownRoot.all(el=>el.props.cls==="time-list-food-category-heading").length,0);
+ const unknownActions=unknownRoot.all(el=>el.props.cls==="time-list-record-analysis-diet-actions")[0];
+ assert.equal(unknownActions.all(el=>el.props.cls==="time-list-food-quality-face is-balanced").length,1);
 });
 
 test("日记保存复用未变化的营养库，手动刷新和文档修改事件重新读取",async()=>{

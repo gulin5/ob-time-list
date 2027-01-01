@@ -2295,8 +2295,10 @@
 .time-list-record-analysis-diet-actions { display:flex; align-items:center; gap:4px; flex:none; }
 .time-list-record-analysis-diet-actions .time-list-nutrition-edit { min-height:24px; width:28px; height:28px; padding:0; }
 .time-list-record-analysis-diet-actions .time-list-nutrition-edit svg { width:15px; height:15px; }
-.time-list-food-category-title { margin:8px 0 4px; }
-.time-list-food-category-list { display:grid; gap:3px; min-width:0; }
+.time-list-food-category-heading { display:flex; align-items:center; justify-content:space-between; min-height:22px; margin:12px 0 7px; gap:8px; }
+.time-list-food-category-title { margin:0; }
+.time-list-food-category-heading .time-list-food-quality-face { margin-left:auto; flex:none; }
+.time-list-food-category-list { display:grid; gap:5px; min-width:0; }
 .time-list-food-category-row { display:grid; grid-template-columns:56px minmax(0,1fr) 29px; align-items:center; gap:6px; min-width:0; font-size:10px; line-height:1.3; }
 .time-list-food-category-label { min-width:0; white-space:nowrap; }
 .time-list-food-category-row .time-list-review-track { height:5px; margin-top:0; }

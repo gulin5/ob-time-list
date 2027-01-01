@@ -2634,19 +2634,23 @@ class DailyTimeListPlugin extends Plugin {
     const dietHead=this.renderReviewHeader(diet,"饮食概览","utensils");
     const actions=dietHead.createDiv({cls:"time-list-record-analysis-diet-actions"});
     const dominant=data.qualities[0],tied=dominant&&data.qualities[1]?.value===dominant.value;
-    if(dominant){
+    const renderQualityFace=parent=>{
+      if(!dominant)return;
       const key=tied?"mixed":dominant.label;
       const face={balanced:"smile",lowVeg:"leaf",lowProtein:"egg",heavy:"flame",quick:"sandwich",mixed:"meh"}[key]||"meh";
       const description=tied?"多种饮食评价并列":lifeMealQualityText(key)+" "+formatPercent(dominant.value,data.rated);
-      const badge=actions.createSpan({cls:"time-list-food-quality-face is-"+key,attr:{role:"img",title:description,"aria-label":description}});
+      const badge=parent.createSpan({cls:"time-list-food-quality-face is-"+key,attr:{role:"img",title:description,"aria-label":description}});
       appendInlineIcon(badge,face);
-    }
+    };
+    const foods=data.food.categories;
+    if(!foods.length)renderQualityFace(actions);
     const editNutrition=addIconButton(actions,"pencil","编辑营养库",()=>this.openFoodNutrition(),"time-list-nutrition-edit");
     editNutrition.setAttribute("title",this.foodNutritionError ? "营养库文档有误，点击核对："+this.foodNutritionError : "编辑食物营养参考（每 100g）");
-    ring(diet,data.sources.map(row=>({...row,label:lifeMealSourceText(row.label)})),data.meals,data.meals+" 餐","已记录 / "+data.possibleMeals+" 餐",row=>row.value+" 餐");
-    const foods=data.food.categories;
+    ring(diet,data.sources.map(row=>({...row,label:lifeMealSourceText(row.label)})),data.meals,data.meals+" 餐","已记录",row=>row.value+" 餐");
     if(foods.length){
-      diet.createDiv({cls:"time-list-record-analysis-subtitle time-list-food-category-title",text:"食物类别"});
+      const categoryHead=diet.createDiv({cls:"time-list-food-category-heading"});
+      categoryHead.createSpan({cls:"time-list-record-analysis-subtitle time-list-food-category-title",text:"食物类别"});
+      renderQualityFace(categoryHead);
       const shares=foodClassification.categoryShares(foods);
       const list=diet.createDiv({cls:"time-list-food-category-list",attr:{title:"按已识别食物类别出现次数占比计算，不代表食物重量或营养摄入量"}});
       for(const row of shares){
