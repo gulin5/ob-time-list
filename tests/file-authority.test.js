@@ -913,3 +913,38 @@ test("运动月历时长完整单行适配，运动标签保持原样",async()=>
  assert.match(css,/\.time-list-record-month-value\.is-duration\s*\{[^}]*white-space:nowrap/);
  assert.match(css,/\.time-list-record-month-value\.is-duration\s*\{[^}]*100cqi/);
 });
+
+test("跨端同步漏发 vault 事件时，自动识别文档变动并只重读变化日记",async()=>{
+ const ex=require("../features/records/exercise-model"), exp=require("../features/records/expense-model");
+ const yesterday=h.shiftDateKey(date,-1),oldPath="Daily/"+yesterday+".md";
+ const lifeConfig="Daily/daily action.md";
+ const env=setup({[dailyPath]:taskNote([task()]),[oldPath]:"# 昨天",[lifeConfig]:"- 阅读"},{
+   storageVersion:2,settings:{dailyFolder:"Daily",lifeCheckinFile:lifeConfig}
+ }), p=env.plugin;
+ const getFiles=p.app.vault.getMarkdownFiles,getFile=p.app.vault.getAbstractFileByPath,read=p.app.vault.read;
+ const stamps=new Map(),reads=[];
+ const stat=f=>f?{...f,stat:{mtime:stamps.get(f.path)||1,size:env.files.get(f.path).length}}:null;
+ p.app.vault.getMarkdownFiles=()=>getFiles().map(stat);p.app.vault.getAbstractFileByPath=path=>stat(getFile(path));
+ p.app.vault.read=async f=>{reads.push(f.path);return read(f);};
+ await ready(env);reads.length=0;
+ assert.equal(await p.pollSyncedDocuments(),false);assert.deepEqual(reads,[]);
+ const changed=exp.write(ex.writeRecords(h.replaceLifeRecordBlock(taskNote([task({title:"同步后的任务"})]),{checkins:["阅读"],meals:{breakfast:{source:"home",food:"牛奶"}}},date),[{id:"e1",project:"健身",minutes:35,tags:[],content:"",details:""}]),{records:[{id:"b1",cents:2280,category:"餐饮",note:""}]});
+ env.files.set(dailyPath,changed);stamps.set(dailyPath,2);
+ env.files.set(lifeConfig,"- 拉伸");stamps.set(lifeConfig,2);
+ assert.equal(await p.pollSyncedDocuments(),true);
+ assert.ok(reads.includes(dailyPath));assert.ok(!reads.includes(oldPath));
+ assert.equal(p.getTodayTasks()[0].title,"同步后的任务");
+ assert.equal(p.getLifeRecord(date).meals.breakfast.food,"牛奶");
+ assert.deepEqual(plain(p.getLifeCheckinOptions()),["拉伸"]);
+ assert.equal(p.getDailyExpenseTotal(date),22.8);
+ assert.equal(p.getCalendarRecordDay(date,"exercise").minutes,35);
+ assert.equal(env.files.get(dailyPath),changed);
+ reads.length=0;assert.equal(await p.pollSyncedDocuments(),false);assert.deepEqual(reads,[]);
+ // Sync delete without an event removes stale records from every snapshot.
+ env.files.delete(dailyPath);
+ assert.equal(await p.pollSyncedDocuments(),true);
+ assert.equal(p.getTodayTasks().length,0);
+ assert.equal(p.getDailyExpenseTotal(date),null);
+ assert.equal(p.getCalendarRecordDay(date,"exercise").minutes,0);
+ assert.ok(!reads.includes(oldPath));
+});

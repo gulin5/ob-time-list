@@ -456,6 +456,15 @@ class DailyTimeListPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultChange(file, oldPath)));
 
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultChange(file)));
+    // Mobile sync providers may finish while the app is suspended.
+    if (typeof document !== "undefined" && this.registerDomEvent) {
+      this.registerDomEvent(document, "visibilitychange", () => {
+        if (!document.hidden && this.view) void this.pollSyncedDocuments(true);
+      });
+      this.registerDomEvent(window, "focus", () => {
+        if (!document.hidden && this.view) void this.pollSyncedDocuments(true);
+      });
+    }
 
     this.app.workspace.onLayoutReady(() => {
       this.startTicker();
@@ -526,7 +535,42 @@ class DailyTimeListPlugin extends Plugin {
     return content;
   }
 
+  // The metadata-only fingerprint is cheap to check even for a large vault;
+  // readDailyNoteForSnapshot rereads only paths whose file stats changed.
+  captureSyncFileSignature() {
+    if (!this.app?.vault?.getMarkdownFiles || !this.settings) return null;
+    const folder = normalizeFolderInput(this.settings.dailyFolder);
+    const tracked = new Map();
+    const stat = file => [file.stat?.mtime ?? null, file.stat?.size ?? null];
+    if (folder) {
+      for (const file of this.listDailyFolderMarkdownFiles(folder)) {
+        if (inferDateKeyFromFile(file)) tracked.set(file.path, stat(file));
+      }
+    }
+    for (const path of [normalizeFileInput(this.settings.lifeCheckinFile), normalizeFileInput(this.settings.exerciseConfigFile), this.getExpenseConfigPath(), this.getFoodNutritionPath()].filter(Boolean)) {
+      const file = this.app.vault.getAbstractFileByPath?.(path);
+      tracked.set(path, file ? stat(file) : null);
+    }
+    return JSON.stringify([folder, [...tracked].sort(([a], [b]) => a.localeCompare(b))]);
+  }
+
+  pollSyncedDocuments(resumed = false) {
+    this.lastSyncPollAt = Date.now();
+    if (this.syncPollPromise) return this.syncPollPromise;
+    if (this.fileRefreshHandle) return Promise.resolve(false); // normal vault event already scheduled
+    const signature = this.captureSyncFileSignature();
+    if (signature === null || (!resumed && signature === this.observedSyncFileSignature)) return Promise.resolve(false);
+    const pending = this.refreshToday(true, true).then(() => true).finally(() => {
+      if (this.syncPollPromise === pending) this.syncPollPromise = null;
+    });
+    this.syncPollPromise = pending;
+    return pending;
+  }
+
   async reloadFileState(reuseCache = false) {
+    // Capture before reading: if sync writes during the reload, the next poll
+    // notices that the observed fingerprint is older than the current files.
+    const observedSignature = this.captureSyncFileSignature();
     await this.loadLifeCheckinOptions();
     await this.loadExerciseConfig();
     await this.loadExpenseConfig();
@@ -589,6 +633,7 @@ class DailyTimeListPlugin extends Plugin {
       this.happinessSnapshots = happinessSnapshots;
       this.exerciseSnapshots = exerciseSnapshots;
       exercisePanel.syncFromFiles(this, exerciseSnapshots);
+      this.observedSyncFileSignature = observedSignature;
     } catch (error) {
       this.invalidateDailyNoteCache();
       this.state = clone(DEFAULT_STATE);
@@ -871,6 +916,7 @@ class DailyTimeListPlugin extends Plugin {
   attachView(view) {
     this.view = view;
     this.render();
+    void this.pollSyncedDocuments();
   }
 
   detachView(view) {
@@ -902,6 +948,10 @@ class DailyTimeListPlugin extends Plugin {
       if (this.currentTab === "life" && this.view && !this.view.contentEl?.ownerDocument?.hidden &&
           Date.now() - (this.lastLifeCheckinRefreshAt || 0) >= 5000) {
         void this.refreshLifeCheckinOptions();
+      }
+      if (this.view && !this.view.contentEl?.ownerDocument?.hidden &&
+          Date.now() - (this.lastSyncPollAt || 0) >= 10000) {
+        void this.pollSyncedDocuments();
       }
       if (this.expenseRunDate !== todayKey()) { this.expenseRunDate = todayKey(); void this.generateRecurringExpenses(); }
       if (this.state.activePomodoro) {
@@ -3247,7 +3297,7 @@ class DailyTimeListPlugin extends Plugin {
     return saved;
   }
 
-  async refreshToday(silent = false) {
+  async refreshToday(silent = false, quietError = false) {
     try {
       await this.queueFileOperation(() => this.reloadFileState(silent));
       for (const [key, draft] of this.diaryDrafts || []) {
@@ -3259,7 +3309,7 @@ class DailyTimeListPlugin extends Plugin {
       if (!silent) notice("已从笔记文件刷新全部记录。");
     } catch (error) {
       this.render();
-      notice(`读取笔记失败：${error.message}`);
+      if (!quietError) notice(`读取笔记失败：${error.message}`);
     }
   }
 
