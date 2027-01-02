@@ -474,10 +474,12 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   async onunload() {
+    this.unloading = true;
     this.stopTicker();
     if (this.fileRefreshHandle) window.clearTimeout(this.fileRefreshHandle);
     await Promise.allSettled([...this.lifeDrafts.values()].map((draft) => draft.pending));
     this.recordNotice?.hide?.();
+    await this.syncPollPromise?.catch(() => undefined);
     await this.fileOperationQueue?.catch(() => undefined);
     await this.app.workspace.detachLeavesOfType(VIEW_TYPE_TIME_LIST);
   }
@@ -556,11 +558,17 @@ class DailyTimeListPlugin extends Plugin {
 
   pollSyncedDocuments(resumed = false) {
     this.lastSyncPollAt = Date.now();
+    if (this.unloading) return Promise.resolve(false);
     if (this.syncPollPromise) return this.syncPollPromise;
     if (this.fileRefreshHandle) return Promise.resolve(false); // normal vault event already scheduled
-    const signature = this.captureSyncFileSignature();
+    let signature;
+    try { signature = this.captureSyncFileSignature(); }
+    catch (error) {
+      console.warn("Document sync metadata temporarily unavailable", error);
+      return Promise.resolve(false);
+    }
     if (signature === null || (!resumed && signature === this.observedSyncFileSignature)) return Promise.resolve(false);
-    const pending = this.refreshToday(true, true).then(() => true).finally(() => {
+    const pending = this.refreshToday(true, true).finally(() => {
       if (this.syncPollPromise === pending) this.syncPollPromise = null;
     });
     this.syncPollPromise = pending;
@@ -570,7 +578,9 @@ class DailyTimeListPlugin extends Plugin {
   async reloadFileState(reuseCache = false) {
     // Capture before reading: if sync writes during the reload, the next poll
     // notices that the observed fingerprint is older than the current files.
-    const observedSignature = this.captureSyncFileSignature();
+    let observedSignature = null;
+    try { observedSignature = this.captureSyncFileSignature(); }
+    catch (error) { console.warn("Document sync metadata temporarily unavailable", error); }
     await this.loadLifeCheckinOptions();
     await this.loadExerciseConfig();
     await this.loadExpenseConfig();
@@ -973,7 +983,7 @@ class DailyTimeListPlugin extends Plugin {
   }
 
   handleVaultChange(file, oldPath = "") {
-    if (!file) return;
+    if (this.unloading || !file) return;
     const isFolder = file.extension === undefined;
     if (isFolder || [file.path, oldPath].includes(this.getFoodNutritionPath())) {
       this.foodNutritionEpoch = (this.foodNutritionEpoch || 0) + 1;
@@ -3307,9 +3317,11 @@ class DailyTimeListPlugin extends Plugin {
       this.render();
       if (!silent || this.expenseConfigNeedsGeneration) await this.generateRecurringExpenses();
       if (!silent) notice("已从笔记文件刷新全部记录。");
+      return true;
     } catch (error) {
       this.render();
       if (!quietError) notice(`读取笔记失败：${error.message}`);
+      return false;
     }
   }
 

@@ -948,3 +948,21 @@ test("跨端同步漏发 vault 事件时，自动识别文档变动并只重读�
  assert.equal(p.getCalendarRecordDay(date,"exercise").minutes,0);
  assert.ok(!reads.includes(oldPath));
 });
+
+test("同步文件暂时不可读时不写入，后台自动重试后恢复，卸载时停止检查",async()=>{
+ const env=setup({[dailyPath]:taskNote([task()])}),p=env.plugin;
+ const get=p.app.vault.getMarkdownFiles,read=p.app.vault.read;
+ let stamp=1,unavailable=false;
+ p.app.vault.getMarkdownFiles=()=>get().map(f=>({...f,stat:{mtime:stamp,size:env.files.get(f.path).length}}));
+ p.app.vault.read=async f=>{if(unavailable&&f.path===dailyPath)throw Error("sync writing");return read(f);};
+ await ready(env);
+ const source=taskNote([task({title:"同步完成"})]);env.files.set(dailyPath,source);stamp=2;unavailable=true;
+ assert.equal(await p.pollSyncedDocuments(),false);
+ assert.match(p.fileReadError,/sync writing/);assert.equal(env.files.get(dailyPath),source);
+ unavailable=false;
+ assert.equal(await p.pollSyncedDocuments(),true);
+ assert.equal(p.getTodayTasks()[0].title,"同步完成");
+ assert.equal(p.fileReadError,"");assert.equal(env.files.get(dailyPath),source);
+ p.unloading=true;stamp++;
+ assert.equal(await p.pollSyncedDocuments(true),false);
+});
