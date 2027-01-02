@@ -1,0 +1,110 @@
+name: Publish Daily Life Log
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - manifest.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-life-log-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate release version
+        run: |
+          node -e "const m=require('./manifest.json'),p=require('./package.json'),l=require('./package-lock.json');if(m.id!=='daily-life-log'||!/^\\d+\\.\\d+\\.\\d+$/.test(m.version)||m.version!==p.version||m.version!==l.version||m.version!==l.packages[''].version)throw Error('Release version mismatch')"
+      - name: Install dependencies
+        run: |
+          sed -i 's|registry.npmmirror.com|registry.npmjs.org|g' package-lock.json
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org
+          git restore package-lock.json
+      - run: npm run build
+      - run: npm run check
+      - run: npm test
+      - name: Verify the committed installation files
+        run: |
+          git diff --exit-code -- main.js manifest.json styles.css
+          test -s main.js && test -s manifest.json && test -s styles.css
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish new version only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./manifest.json').version")"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 1; fi
+          existing="$(gh release view "$version" --json isDraft,targetCommitish 2>/dev/null || true)"
+          if [[ -n "$existing" ]]; then
+            if [[ "$(jq -r '.isDraft' <<< "$existing")" == false ]]; then
+              echo "Release $version already exists; no files will be overwritten."
+              exit 0
+            fi
+            if [[ "$(jq -r '.targetCommitish' <<< "$existing")" != "$GITHUB_SHA" ]]; then
+              echo "Existing draft targets a different commit; stop for review." >&2
+              exit 1
+            fi
+            dest="$(mktemp -d)"
+            gh release download "$version" --dir "$dest"
+            for file in main.js manifest.json styles.css; do cmp "$file" "$dest/$file"; done
+            gh release edit "$version" --draft=false --latest
+            gh release view "$version" --json url,isDraft,tagName
+            exit 0
+          fi
+          if git ls-remote --exit-code origin "refs/tags/$version" >/dev/null 2>&1; then
+            echo "Tag $version already exists without a release. Stop for review." >&2
+            exit 1
+          fi
+          latest="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
+          if [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n 1)" != "$version" ]]; then
+            echo "Refusing to publish a version older than $latest." >&2
+            exit 1
+          fi
+          notes="$(mktemp)"
+          if [[ "$version" == '1.4.4' ]]; then
+            cat > "$notes" <<'NOTES'
+          ## 更新内容
+          - 日记补充信息集中在文末折叠框，运动记录索引每条一行。
+          - 小猪恢复原位置，排便图标按次数显示，经期改为粉色边框。
+          - 180 项回归测试通过。
+          **注意：** 所有启用插件的设备都更新到 1.4.4 后，再启用「文档附加信息折叠」并整理已有日记；默认仍使用兼容格式。
+          NOTES
+          else
+            printf 'Daily Life Log %s\n\nAutomated release after build, checks and tests passed.\n' "$version" > "$notes"
+          fi
+          gh release create "$version" --target "$GITHUB_SHA" --draft --title "Daily Life Log $version" --notes-file "$notes" main.js manifest.json styles.css
+          dest="$(mktemp -d)"
+          gh release download "$version" --dir "$dest"
+          for file in main.js manifest.json styles.css; do cmp "$file" "$dest/$file"; done
+          gh release edit "$version" --draft=false --latest
+          public="$(mktemp -d)"
+          gh release download "$version" --dir "$public"
+          for file in main.js manifest.json styles.css; do cmp "$file" "$public/$file"; done
+          gh release view "$version" --json url,isDraft,tagName
