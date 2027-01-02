@@ -12,6 +12,7 @@ const modules = [
   ["record-hour-picker", "recordHourPicker"],
   ["inline-editor", "inlineRecordEditor"],
   ["visible-callout", "visibleCallout"],
+  ["friendly-metadata", "friendlyMetadata"],
   ["exercise-config", "exerciseConfig"],
   ["exercise-options", "exerciseOptions"],
   ["exercise-activity", "exerciseActivity"],

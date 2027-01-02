@@ -1,5 +1,6 @@
 "use strict";
 const { locateVisible, normalizeBoundaries, replaceBlock } = require("./visible-callout");
+const friendly = require("./friendly-metadata");
 
 const START = "<!-- daily-life-log:expenses:start -->";
 const END = "<!-- daily-life-log:expenses:end -->";
@@ -40,7 +41,7 @@ function locate(markdown) {
   return locateVisible(markdown, "> [!time-list-expenses] 消费记录", START, END, /^<!-- daily-life-log:expenses:skipped .* -->$/, {legacy:true,standaloneFooter:true});
 }
 function read(markdown) {
-  markdown = normalizeBoundaries(markdown, "expenses");
+  markdown = normalizeBoundaries(friendly.unpack(markdown).text, "expenses");
   const range = locate(markdown);
   if (!range) return { records: [], skipped: [], exists: false };
   const records = [], skipped = [];
@@ -79,6 +80,9 @@ function read(markdown) {
   return { records, skipped: [...new Set(skipped)], exists: true };
 }
 function write(markdown, state) {
+  return friendly.update(markdown,raw=>writeCanonical(raw,state));
+}
+function writeCanonical(markdown, state) {
   markdown = normalizeBoundaries(markdown, "expenses");
   read(markdown); // Do not overwrite damaged records.
   const records = state.records.map(normalizeRecord);

@@ -1,6 +1,7 @@
 "use strict";
 const options = require("./exercise-options");
 const { locateVisible, normalizeBoundaries, replaceBlock } = require("./visible-callout");
+const friendly = require("./friendly-metadata");
 
 const START = "<!-- daily-life-log:exercise:start -->";
 const END = "<!-- daily-life-log:exercise:end -->";
@@ -36,7 +37,7 @@ function decodeMetadata(block) {
   return { data, match, hasVisible: metadata.length > 0 };
 }
 function readRecords(markdown) {
-  markdown = normalizeBoundaries(markdown, "exercise");
+  markdown = normalizeBoundaries(friendly.unpack(markdown).text, "exercise");
   const range = locate(markdown);
   if (!range) return [];
   const block = markdown.slice(range.start, range.end);
@@ -239,6 +240,9 @@ function renderVisible(records) {
   return lines.join("\n");
 }
 function writeRecords(markdown, records) {
+  return friendly.update(markdown,raw=>writeRecordsCanonical(raw,records));
+}
+function writeRecordsCanonical(markdown, records) {
   markdown = normalizeBoundaries(markdown, "exercise");
   readRecords(markdown); // Refuse to overwrite damaged or duplicate blocks.
   records.forEach(validateRecord);

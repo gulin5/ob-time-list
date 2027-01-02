@@ -23,6 +23,7 @@ const DEFAULT_SETTINGS = {
   summaryChartMode: "ring",
   summaryVisualStyle: "cats",
   inlineRecordEditor: true,
+  friendlyMetadataEnabled: false,
   expenseRules: [],
   expenseConfigFile: "",
   expenseRuleRetired: {},
@@ -177,6 +178,15 @@ class TimeListSettingTab extends PluginSettingTab {
       .addToggle(toggle => toggle.setValue(this.plugin.settings.inlineRecordEditor !== false).onChange(async value => {
         this.plugin.settings.inlineRecordEditor=value; await this.plugin.savePluginData(); this.plugin.app.workspace.updateOptions?.();
       }));
+
+    new Setting(containerEl)
+      .setName("文档附加信息折叠")
+      .setDesc("将附加信息统一整理为日记末尾的原生折叠明文，在没有安装本插件的设备上展开也可读。请先更新所有编辑日记的设备；未升级的旧版不识别此显示格式。关闭后已整理的日记保持原样，可用命令恢复兼容格式。")
+      .addToggle(toggle=>toggle.setValue(this.plugin.settings.friendlyMetadataEnabled===true).onChange(async value=>{
+        this.plugin.settings.friendlyMetadataEnabled=value;
+        await this.plugin.savePluginData();
+      }))
+      .addButton(button=>button.setButtonText("整理已有日记").onClick(()=>this.plugin.confirmFriendlyMetadataMigration()));
 
     new Setting(containerEl)
       .setName("数据保存")
@@ -434,6 +444,9 @@ class DailyTimeListPlugin extends Plugin {
       callback: () => this.activateView(),
     });
 
+    this.addCommand({id:"fold-note-metadata",name:"整理日记附加信息（所有设备更新后）",callback:()=>this.confirmFriendlyMetadataMigration()});
+    this.addCommand({id:"unfold-note-metadata",name:"恢复日记附加信息兼容格式",callback:()=>this.confirmFriendlyMetadataMigration(true)});
+
     this.addCommand({ id: "add-expense", name: "记一笔消费", callback: async () => {
       this.currentTab = "records"; this.recordsTab = "expenses";
       if (this.expenseUI) this.expenseUI.date = todayKey();
@@ -528,13 +541,57 @@ class DailyTimeListPlugin extends Plugin {
     const cache = this.dailyNoteContentCache ||= new Map();
     const signature = Number.isFinite(file.stat?.mtime) && Number.isFinite(file.stat?.size) ? file.stat.mtime + ":" + file.stat.size : null;
     const previous = cache.get(file.path);
-    if (reuseCache && signature !== null && previous?.signature === signature) return previous.content;
+    if (reuseCache && signature !== null && previous?.signature === signature) return friendlyMetadata.unpack(previous.content).text;
     const epoch = this.dailyNoteCacheEpoch || 0;
     const content = await this.app.vault.read(file);
     // Never cache a read invalidated while the file was being read. Only reuse stable file stats.
     if (signature !== null && epoch === (this.dailyNoteCacheEpoch || 0)) cache.set(file.path, { signature, content });
     else cache.delete(file.path);
-    return content;
+    return friendlyMetadata.unpack(content).text;
+  }
+
+  confirmFriendlyMetadataMigration(restore = false) {
+    const modal=new Modal(this.app);
+    modal.setTitle(restore?"恢复兼容格式":"整理日记附加信息");
+    modal.contentEl.createEl("p",{text:restore?"仅恢复内部标记的原始 Markdown 格式，不会删除日记记录。":"请先确认所有使用 Daily Life Log 编辑这份日记库的设备均已更新。旧版插件无法识别折叠后的附加信息。此操作仅整理标记显示，不改变实际运动、消费或计时记录。"});
+    const buttons=modal.contentEl.createDiv({cls:"time-list-modal-actions"});
+    buttons.createEl("button",{text:"取消"}).addEventListener("click",()=>modal.close());
+    const confirm=buttons.createEl("button",{text:restore?"恢复":"已全部更新，开始整理",cls:"mod-cta"});
+    confirm.addEventListener("click",async()=>{
+      confirm.disabled=true;
+      try{const result=await this.convertFriendlyMetadata(restore);notice(`附加信息已${restore?"恢复":"整理"}：${result.changed} 篇；未改动 ${result.skipped} 篇${result.failed?`；需核对 ${result.failed} 篇`:""}`);modal.close();}
+      catch(error){notice(error.message);confirm.disabled=false;}
+    });
+    modal.open();
+  }
+
+  async convertFriendlyMetadata(restore = false) {
+    const folder=normalizeFolderInput(this.settings.dailyFolder);
+    if(!folder)throw Error("请先设置日记文件夹");
+    return this.queueFileOperation(async()=>{
+      const files=this.listDailyFolderMarkdownFiles(folder).filter(file=>inferDateKeyFromFile(file));
+      const seen=new Set(),duplicates=new Set();
+      for(const file of files){const date=inferDateKeyFromFile(file);if(seen.has(date))duplicates.add(date);seen.add(date);}
+      let changed=0,skipped=0,failed=0;
+      for(const file of files){
+        if(folder!==normalizeFolderInput(this.settings.dailyFolder))throw Error("日记文件夹已改变，已停止整理");
+        if(duplicates.has(inferDateKeyFromFile(file))){failed++;continue;}
+        try{
+          let didChange=false;
+          await this.app.vault.process(file,content=>{
+            const canonical=friendlyMetadata.unpack(content).text;
+            const next=restore?canonical:friendlyMetadata.fold(content);
+            if(!friendlyMetadata.equivalent(content,next))throw Error("补充信息验证失败，保留原文件");
+            didChange=next!==content;return next;
+          });
+          if(didChange){changed++;this.invalidateDailyNoteCache(file.path);}else skipped++;
+        }catch(error){failed++;console.warn("整理日记附加信息失败",file.path,error);}
+      }
+      this.settings.friendlyMetadataEnabled=!restore;
+      await this.savePluginData();
+      try{await this.reloadFileState(true);}catch(error){notice(`日记读取失败：${error.message}`);}
+      this.render();return {changed,skipped,failed};
+    });
   }
 
   // The metadata-only fingerprint is cheap to check even for a large vault;
@@ -850,7 +907,7 @@ class DailyTimeListPlugin extends Plugin {
           if (!file) throw new Error("无法创建固定支出日记");
           const records = scheduled.map((rule) => ({ id: expenseModel.recurringId(rule.id, date), cents: rule.cents, category: rule.category, note: rule.note }));
           this.invalidateDailyNoteCache(file.path);
-          await this.app.vault.process(file, (content) => { const next = expenseModel.ensureRecurring(content, records); return next === content ? content : normalizeRecordCalloutSpacing(next); });
+          await this.app.vault.process(file, (content) => friendlyMetadata.update(content, raw=>{ const next=expenseModel.ensureRecurring(raw, records); return next===raw?raw:normalizeRecordCalloutSpacing(next); },this.settings.friendlyMetadataEnabled===true));
           processed = true;
           for (const rule of scheduled) {
             rule.through = date;
@@ -891,7 +948,7 @@ class DailyTimeListPlugin extends Plugin {
       const file = create ? await this.ensureDailyNoteFile(date) : this.findDailyNoteFile(date);
       if (!file) throw new Error("日记文件不存在，请检查日记文件夹或刷新列表。");
       this.invalidateDailyNoteCache(file.path);
-      await this.app.vault.process(file, (content) => normalizeRecordCalloutSpacing(update(content)));
+      await this.app.vault.process(file, (content) => friendlyMetadata.update(content,raw=>normalizeRecordCalloutSpacing(update(raw)),this.settings.friendlyMetadataEnabled===true));
       // The disk write is complete; the input modal need not wait for all history to reload.
       try { onWritten?.(); } catch (error) { console.warn("Task write completed but UI confirmation failed", error); }
       try {
@@ -2839,7 +2896,8 @@ class DailyTimeListPlugin extends Plugin {
       const budget=isExpense&&!day.error&&date<=todayKey()?recordAnalysis.budgetStatus(day.amount,this.getMonthlyExpenseBudget(this.summaryMonth),dates.length):null;
       const description = (day.error || [value || "无运动/消费记录", ...projects.map((project) => project.name + " " + formatCompactMinutes(project.minutes))].join(" · ")) + (bowelCount ? " · 排便 " + bowelCount + " 次" : "") + (menstruating ? " · 经期" : "") + (isExpense && day.worth > 0 ? " · 值得 "+money(day.worth) : "") + (isExpense && day.regret > 0 ? " · 不值得 "+money(day.regret) : "") + (budget?" · "+(budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内"):"");
       const cell = grid.createDiv({ cls: ["time-list-calendar-cell", "time-list-record-month-cell", date === todayKey() ? "is-today" : "", menstruating ? "is-menstruating" : ""].filter(Boolean).join(" "), attr: { title: date + " · " + description, "aria-label": date + " " + description, "data-date": date } });
-      cell.createDiv({ cls: "time-list-calendar-date", text: String(Number(date.slice(8))) });
+      const dateLabel=cell.createDiv({ cls: "time-list-calendar-date"+(budget?" time-list-calendar-date-with-icon":""), text: String(Number(date.slice(8))) });
+      if(budget){const status=dateLabel.createSpan({cls:"time-list-calendar-budget-icon"+(budget.over?" is-over":""),attr:{title:budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内","aria-label":budget.over?"超预算":"预算内"}});appendInlineIcon(status,budget.over?"frown":"piggy-bank");}
       if (value && isExpense && !day.error) {
         const price = cell.createDiv({ cls: "time-list-record-month-value is-money" });
         renderAmount(price, value);
@@ -2864,10 +2922,8 @@ class DailyTimeListPlugin extends Plugin {
       for (const project of projects) {
         cell.createDiv({ cls: "time-list-calendar-project-tag", text: project.name, attr: { style: "--project-color:" + exerciseModel.projectColor(project.name), title: project.name + " · " + formatCompactMinutes(project.minutes) } });
       }
-      // Put the status badge in the bottom-right, in flow after all details.
-      // Keeping it in flow prevents overlap when a date has many project tags.
-      if(bowelCount)cell.createSpan({cls:"time-list-calendar-bowel-icon",text:"💩",attr:{title:"排便 "+bowelCount+" 次","aria-label":"排便 "+bowelCount+" 次"}});
-      if(budget){const status=cell.createSpan({cls:"time-list-calendar-budget-icon"+(budget.over?" is-over":""),attr:{title:budget.over?"超预算 ¥"+expenseModel.formatCents(budget.difference):"预算内","aria-label":budget.over?"超预算":"预算内"}});appendInlineIcon(status,budget.over?"frown":"piggy-bank");}
+      // Keep the bowel indicators in flow, after all training details.
+      if(bowelCount){const group=cell.createDiv({cls:"time-list-calendar-bowel-group",attr:{title:"排便 "+bowelCount+" 次","aria-label":"排便 "+bowelCount+" 次"}});for(let i=0;i<bowelCount;i++)group.createSpan({cls:"time-list-calendar-bowel-icon",text:"💩",attr:{"aria-hidden":"true"}});}
     }
   }
   buildDailyTrajectory(focusDate) {
@@ -3712,7 +3768,8 @@ function getTaskMetadataEditorRanges(markdown) {
     }
     position += line.length + 1;
   }
-  return known.sort((a, b) => a.from - b.from);
+  const folded=friendlyMetadata.ranges(String(markdown));
+  return [...known.filter(range=>!folded.some(wrapper=>wrapper.from<range.to&&wrapper.to>range.from)),...folded].sort((a,b)=>a.from-b.from);
 }
 
 // Strip exactly the hidden ranges from a copied selection, not the document.
@@ -5023,7 +5080,7 @@ function encodeNoteMetadata(value) {
 }
 
 function parseDailyRuntime(content) {
-  const match = /^<!-- time-list-runtime:([^\r\n]*) -->$/m.exec(String(content || ""));
+  const match = /^<!-- time-list-runtime:([^\r\n]*) -->$/m.exec(friendlyMetadata.unpack(String(content || "")).text);
   if (!match) return { activePomodoro: null, dismissedHabitTasks: [] };
   let value;
   try { value = JSON.parse(match[1]); } catch { throw new Error("日记中的计时信息无法解析，请检查 time-list-runtime 记录。"); }
@@ -6389,6 +6446,118 @@ return { locateVisible, normalizeBoundaries, replaceBlock };
 
 })();
 
+const friendlyMetadata = (() => {
+"use strict";
+// One native, collapsed, readable appendix. Its structured bullet list is the
+// only stored representation; old JSON is reconstructed only in memory.
+const CALLOUT="time-list-metadata";
+const HEADER=/^> \[!time-list-metadata\](?:[+-])?(?:\s+.*)?$/i;
+const TYPES={exercise:{prefix:"daily-life-log:exercise:data ",label:"运动记录附加信息"},skipped:{prefix:"daily-life-log:expenses:skipped ",label:"已跳过固定消费"},runtime:{prefix:"time-list-runtime:",label:"计时与任务附加信息"}};
+const LABELS={version:"数据版本",records:"记录列表",id:"记录编号",project:"运动项目",minutes:"时长（分钟）",content:"内容",details:"详情",sig:"记录校验值",hour:"运动时间（小时）",tags:"训练选项",measurements:"训练指标",segments:"训练部位",metrics:"运动数据",name:"名称",value:"数值",unit:"单位",sets:"组数",movement:"动作",weight:"重量",reps:"次数",steps:"步数",distance:"距离",calories:"活动热量",activePomodoro:"当前计时",dismissedHabitTasks:"已略过的习惯任务",taskId:"任务编号",startedAt:"开始时间（UTC）",pausedAt:"暂停时间（UTC）",pausedMs:"累计暂停（毫秒）",isPaused:"已暂停"};
+const KEYS=Object.fromEntries(Object.entries(LABELS).map(([k,v])=>[v,k]));
+function fail(){throw Error("日记补充信息格式损坏，请展开核对；未覆盖原记录");}
+function valid(kind,value){
+ if(kind==="exercise")return value?.version===2&&Array.isArray(value.records)&&value.records.every(r=>r&&typeof r.id==="string"&&typeof r.project==="string"&&Number.isFinite(r.minutes));
+ if(kind==="skipped")return Array.isArray(value)&&value.every(id=>typeof id==="string"&&/^fixed-.+-\d{4}-\d{2}-\d{2}$/.test(id));
+ return value&&typeof value==="object"&&!Array.isArray(value)&&(Object.hasOwn(value,"activePomodoro")||Object.hasOwn(value,"dismissedHabitTasks"));
+}
+function comment(line){
+ const match=/^<!-- (daily-life-log:exercise:data |daily-life-log:expenses:skipped |time-list-runtime:)(.*?) -->$/.exec(line);if(!match)return null;
+ const kind=Object.keys(TYPES).find(k=>TYPES[k].prefix===match[1]);
+ try{const value=JSON.parse(match[2]);if(!valid(kind,value))return null;return {kind,value};}catch{return null;}
+}
+function describe(line){const item=comment(line);return item?TYPES[item.kind].label:null;}
+function scan(markdown){
+ const lines=String(markdown).match(/[^\n]*\n|[^\n]+$/g)||[];let offset=0,fence="",frontmatter=false;
+ return lines.map((raw,i)=>{const text=raw.replace(/\r?\n$/,""),trimmed=text.trim(),from=offset;offset+=raw.length;
+  if(i===0&&trimmed==="---")frontmatter=true;
+  const marker=/^\s*(`{3,}|~{3,})/.exec(trimmed.replace(/^(?:>\s*)+/,""))?.[1],masked=frontmatter||Boolean(fence)||Boolean(marker);
+  if(frontmatter){if(i>0&&/^(---|\.\.\.)$/.test(trimmed))frontmatter=false;}else if(marker){if(!fence)fence=marker;else if(marker[0]===fence[0]&&marker.length>=fence.length)fence="";}
+  return {text,raw,from,to:from+text.length,end:offset,masked};});
+}
+const nlOf=s=>s.includes("\r\n")?"\r\n":"\n";
+function textEncode(value){return String(value).replace(/[&<>\\`*_#\[\]{}|「」：\r\n\t]/g,c=>`&#${c.codePointAt(0)};`);}
+function textDecode(value){return value.replace(/&#(\d+);/g,(_m,n)=>{const code=Number(n);if(!Number.isInteger(code)||code>0x10ffff)fail();return String.fromCodePoint(code);});}
+function labelFor(key){return Object.hasOwn(LABELS,key)?LABELS[key]:`其他字段「${textEncode(key)}」`;}
+function keyFor(label){if(Object.hasOwn(KEYS,label))return KEYS[label];const m=/^其他字段「(.*)」$/.exec(label);if(!m)fail();return textDecode(m[1]);}
+function scalar(val,key){if(val===null)return "无";if(typeof val==="boolean")return val?"是":"否";if(typeof val==="number"&&Number.isFinite(val)){
+  if(["startedAt","pausedAt"].includes(key)&&Number.isSafeInteger(val)&&Math.abs(val)<=8640000000000000)return new Date(val).toISOString().replace("T"," ").replace("Z"," UTC");return String(val);
+ }if(typeof val==="string"){
+   if(key==="skippedRule"){const m=/^fixed-(.+)-(\d{4}-\d{2}-\d{2})$/.exec(val);if(m)return `规则编号「${textEncode(m[1])}」 · 日期 ${m[2]}`;}
+   return val?`「${textEncode(val)}」`:"（空）";
+ }fail();}
+function decodeScalar(token,key){if(token==="无")return null;if(token==="是")return true;if(token==="否")return false;if(token==="（空）")return "";
+ const fixed=/^规则编号「(.*)」 · 日期 (\d{4}-\d{2}-\d{2})$/.exec(token);if(fixed)return `fixed-${textDecode(fixed[1])}-${fixed[2]}`;
+ const str=/^「(.*)」$/.exec(token);if(str)return textDecode(str[1]);
+ if(["startedAt","pausedAt"].includes(key)&&/^(?:\d{4}|[+-]\d{6})-\d\d-\d\d[ T]\d\d:\d\d:\d\d\.\d{3}(?:Z| UTC)$/.test(token)){const n=Date.parse(token.replace(" UTC","Z").replace(" ","T"));if(Number.isFinite(n))return n;fail();}
+ if(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(token)&&Number.isFinite(Number(token)))return Number(token);fail();}
+function encodeNode(output,label,value,depth,key){const indent="  ".repeat(depth),head=`> ${indent}- ${label}：`;
+ if(Array.isArray(value)){output.push(head+"列表");value.forEach((v,i)=>encodeNode(output,`第 ${i+1} 项`,v,depth+1,label===TYPES.skipped.label?"skippedRule":""));}
+ else if(value&&typeof value==="object"){output.push(head+"详情");for(const [k,v] of Object.entries(value))encodeNode(output,labelFor(k),v,depth+1,k);}
+ else output.push(head+scalar(value,key));}
+// The ordinary v2 exercise payload contains matching keys only. Keep its
+// human-facing form to one index line per session, not a second workout list.
+// Nonstandard/older payloads use the general tree so nothing is discarded.
+const EXERCISE_INDEX="运动记录索引";
+const COMPACT_KEYS=["id","project","minutes","content","details","sig"];
+function compactExercise(data){return Object.keys(data).join(",")==="version,records"&&data.version===2&&data.records.every(r=>Object.keys(r).join(",")===COMPACT_KEYS.join(",")&&r.content===""&&r.details===""&&typeof r.sig==="string");}
+function encodeExerciseIndex(lines,data){lines.push(`> - **${EXERCISE_INDEX}**`);for(const r of data.records)lines.push(`>   - 项目：${scalar(r.project)} · 时长：${scalar(r.minutes)} 分钟 · 编号：${scalar(r.id)} · 校验：${scalar(r.sig)}`);}
+function parseTree(lines){let i=0;
+ // Expand the compact index directly into the exact legacy v2 shape.
+ const indexHeader=`- **${EXERCISE_INDEX}**`;
+ const index=lines.indexOf(indexHeader);let compact=null;
+ if(index>=0){let end=index+1;const records=[];while(end<lines.length&&lines[end].startsWith("  - ")){const m=/^  - 项目：(「.*?」) · 时长：(.*?) 分钟 · 编号：(「.*?」) · 校验：(「.*?」|（空）)$/.exec(lines[end++]);if(!m)fail();records.push({id:decodeScalar(m[3],"id"),project:decodeScalar(m[1],"project"),minutes:decodeScalar(m[2],"minutes"),content:"",details:"",sig:decodeScalar(m[4],"sig")});}compact={version:2,records};if(!valid("exercise",compact))fail();lines=[...lines.slice(0,index),...lines.slice(end)];}
+ lines=lines.map(line=>{const m=/^- \*\*(.*?)\*\*$/.exec(line);if(!m)return line;const kind=Object.keys(TYPES).find(k=>TYPES[k].label===m[1]);if(!kind)fail();return `- ${m[1]}：${kind==="skipped"?"列表":"详情"}`;});
+ function read(depth,key){const line=lines[i++];const m=/^( *)- (.*?)：(.*)$/.exec(line||"");if(!m||m[1].length!==depth*2)fail();const label=m[2],token=m[3];
+  if(token==="列表"){const value=[];while(i<lines.length&&lines[i].startsWith("  ".repeat(depth+1)+"- ")){const node=read(depth+1,"");if(node.label!==`第 ${value.length+1} 项`)fail();value.push(node.value);}return {label,value};}
+  if(token==="详情"){const value=Object.create(null);while(i<lines.length&&lines[i].startsWith("  ".repeat(depth+1)+"- ")){const next=/^\s*- (.*?)：/.exec(lines[i]);if(!next)fail();const k=keyFor(next[1]);if(Object.hasOwn(value,k))fail();value[k]=read(depth+1,k).value;}return {label,value};}
+  return {label,value:decodeScalar(token,key)};
+ }
+ const entries=compact?{exercise:compact}:{};while(i<lines.length){const node=read(0,"");const kind=Object.keys(TYPES).find(k=>TYPES[k].label===node.label);if(!kind||Object.hasOwn(entries,kind)||!valid(kind,node.value))fail();entries[kind]=node.value;}
+ if(!Object.keys(entries).length)fail();return entries;
+}
+function legacyWrappers(markdown){let text=String(markdown);const lines=scan(text),ranges=[];for(let i=0;i<lines.length;i++){const line=lines[i];if(line.masked||!HEADER.test(line.text)||!lines[i+1]?.text.startsWith("> <!--"))continue;const next=lines[++i],payload=next.text.slice(2);if(!comment(payload))fail();ranges.push({from:line.from,to:next.to,text:payload,block:true});}for(const r of [...ranges].reverse())text=text.slice(0,r.from)+r.text+text.slice(r.to);return {text,ranges};}
+function appendix(markdown){const lines=scan(markdown);let found=null;for(let i=0;i<lines.length;i++){const line=lines[i];if(line.masked||!HEADER.test(line.text))continue;if(lines[i+1]?.text.startsWith("> <!--"))continue;if(found)fail();const content=[];let j=i+1;while(j<lines.length&&!lines[j].masked&&lines[j].text.startsWith("> ")&&!/^>\s*\[!/.test(lines[j].text)){content.push(lines[j].text.slice(2));j++;}
+  const entries=parseTree(content);if(!content.length)fail();const last=lines[j-1];found={from:line.from,to:last.to,end:last.end,entries,block:true};i=j-1;}
+ return found;}
+// Generated footer separators exist only to isolate internal markers. Remove
+// one such blank immediately before a marker, never surrounding real text.
+function extract(markdown){const lines=scan(markdown),data={};const remove=new Set();for(let i=0;i<lines.length;i++){const line=lines[i];if(line.masked)continue;const item=comment(line.text);if(!item){if(/^<!-- (?:daily-life-log:exercise:data |daily-life-log:expenses:skipped |time-list-runtime:)/.test(line.text))fail();continue;}if(Object.hasOwn(data,item.kind))fail();data[item.kind]=item.value;remove.add(i);if(i>0&&!lines[i-1].text.trim()&&!remove.has(i-1))remove.add(i-1);}
+ return {body:lines.filter((_l,i)=>!remove.has(i)).map(l=>l.raw).join(""),data};}
+function commentText(kind,value){const json=JSON.stringify(value).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/-/g,"\\u002d");return `<!-- ${TYPES[kind].prefix}${json} -->`;}
+function addAtEnd(body,marker){const nl=nlOf(body);return body+(body.endsWith("\n")?nl:nl+nl)+marker+nl;}
+function insertFooter(body,kind,value){const marker=commentText(kind,value),nl=nlOf(body);
+ if(kind==="runtime")return addAtEnd(body,marker);
+ const header=kind==="exercise"?"> [!time-list-exercise] 运动记录":"> [!time-list-expenses] 消费记录",lines=scan(body),hits=lines.flatMap((l,i)=>!l.masked&&l.text.trim()===header?[i]:[]);
+ if(hits.length>1)fail();if(!hits.length){
+  const start=`<!-- daily-life-log:${kind==="skipped"?"expenses":"exercise"}:start -->`,end=`<!-- daily-life-log:${kind==="skipped"?"expenses":"exercise"}:end -->`;
+  const starts=lines.filter(l=>!l.masked&&l.text.trim()===start),ends=lines.filter(l=>!l.masked&&l.text.trim()===end);
+  if(starts.length||ends.length){if(starts.length!==1||ends.length!==1||starts[0].from>=ends[0].from)fail();const at=ends[0].from;return body.slice(0,at)+nl+marker+nl+body.slice(at);}
+  return addAtEnd(body,marker);
+ }
+ let j=hits[0]+1;while(j<lines.length&&!lines[j].masked&&/^>/.test(lines[j].text)&&!/^>\s*\[!/.test(lines[j].text))j++;
+ const at=lines[j-1].end,before=body.slice(0,at),after=body.slice(at);
+ return before+(before.endsWith("\n")?nl:nl+nl)+marker+nl+after;
+}
+function unpack(markdown){const legacy=legacyWrappers(markdown);let text=legacy.text;const box=appendix(text);if(!box)return {text,folded:legacy.ranges.length>0};
+ // The appendix can be moved by the user; restore metadata next to its owning
+ // readable record, rather than relying on fragile line numbers.
+ const lines=scan(text),headerIndex=lines.findIndex(l=>l.from===box.from);let from=box.from;if(headerIndex>0&&!lines[headerIndex-1].text.trim())from=lines[headerIndex-1].from;
+ let body=text.slice(0,from)+text.slice(box.end);const existing=extract(body).data;
+ for(const kind of Object.keys(box.entries)){if(Object.hasOwn(existing,kind))fail();body=insertFooter(body,kind,box.entries[kind]);}
+ return {text:body,folded:true};}
+function fold(markdown){const original=unpack(markdown).text,{body,data}=extract(original);if(!Object.keys(data).length)return original;
+ const lines=[`> [!${CALLOUT}]- 补充信息`];for(const kind of Object.keys(TYPES)){if(Object.hasOwn(data,kind)){if(kind==="exercise"&&compactExercise(data[kind])){encodeExerciseIndex(lines,data[kind]);continue;}const at=lines.length;encodeNode(lines,TYPES[kind].label,data[kind],0,"");lines[at]=`> - **${TYPES[kind].label}**`;}}
+ return addAtEnd(body,lines.join(nlOf(original)));
+}
+function snapshot(markdown){const {body,data}=extract(unpack(markdown).text);return {body:body.replace(/(?:\r?\n)+$/,""),data};}
+function equivalent(a,b){const x=snapshot(a),y=snapshot(b);return x.body===y.body&&Object.keys(TYPES).every(k=>JSON.stringify(x.data[k])===JSON.stringify(y.data[k]));}
+function update(markdown,updater,enabled=false){const decoded=unpack(markdown),next=updater(decoded.text);if(next===decoded.text)return markdown;return enabled||decoded.folded?fold(next):next;}
+function ranges(markdown){try{const box=appendix(String(markdown));const prior=legacyWrappers(markdown).ranges.map(({from,to,block})=>({from,to,block}));return box?[...prior,{from:box.from,to:box.to,block:true}]:prior;}catch{return [];}}
+return {describe,unpack,fold,update,ranges,equivalent};
+
+})();
+
 const exerciseConfig = (() => {
 "use strict";
 
@@ -6737,6 +6906,7 @@ const exerciseModel = (() => {
 "use strict";
 const options = exerciseOptions;
 const { locateVisible, normalizeBoundaries, replaceBlock } = visibleCallout;
+const friendly = friendlyMetadata;
 
 const START = "<!-- daily-life-log:exercise:start -->";
 const END = "<!-- daily-life-log:exercise:end -->";
@@ -6772,7 +6942,7 @@ function decodeMetadata(block) {
   return { data, match, hasVisible: metadata.length > 0 };
 }
 function readRecords(markdown) {
-  markdown = normalizeBoundaries(markdown, "exercise");
+  markdown = normalizeBoundaries(friendly.unpack(markdown).text, "exercise");
   const range = locate(markdown);
   if (!range) return [];
   const block = markdown.slice(range.start, range.end);
@@ -6975,6 +7145,9 @@ function renderVisible(records) {
   return lines.join("\n");
 }
 function writeRecords(markdown, records) {
+  return friendly.update(markdown,raw=>writeRecordsCanonical(raw,records));
+}
+function writeRecordsCanonical(markdown, records) {
   markdown = normalizeBoundaries(markdown, "exercise");
   readRecords(markdown); // Refuse to overwrite damaged or duplicate blocks.
   records.forEach(validateRecord);
@@ -7560,6 +7733,7 @@ return { renderExercisePanel, syncFromFiles };
 const expenseModel = (() => {
 "use strict";
 const { locateVisible, normalizeBoundaries, replaceBlock } = visibleCallout;
+const friendly = friendlyMetadata;
 
 const START = "<!-- daily-life-log:expenses:start -->";
 const END = "<!-- daily-life-log:expenses:end -->";
@@ -7600,7 +7774,7 @@ function locate(markdown) {
   return locateVisible(markdown, "> [!time-list-expenses] 消费记录", START, END, /^<!-- daily-life-log:expenses:skipped .* -->$/, {legacy:true,standaloneFooter:true});
 }
 function read(markdown) {
-  markdown = normalizeBoundaries(markdown, "expenses");
+  markdown = normalizeBoundaries(friendly.unpack(markdown).text, "expenses");
   const range = locate(markdown);
   if (!range) return { records: [], skipped: [], exists: false };
   const records = [], skipped = [];
@@ -7639,6 +7813,9 @@ function read(markdown) {
   return { records, skipped: [...new Set(skipped)], exists: true };
 }
 function write(markdown, state) {
+  return friendly.update(markdown,raw=>writeCanonical(raw,state));
+}
+function writeCanonical(markdown, state) {
   markdown = normalizeBoundaries(markdown, "expenses");
   read(markdown); // Do not overwrite damaged records.
   const records = state.records.map(normalizeRecord);

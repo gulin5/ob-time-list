@@ -419,3 +419,17 @@ test("末尾运动框的隐藏数据不产生额外引用行，自动补齐页�
  assert.ok(repaired.slice(hidden[0].from,hidden[0].to).includes("<!-- daily-life-log:exercise:data"));
  assert.ok(!repaired.includes("exercise:end"));
 });
+
+test('原生折叠附加信息在已安装插件的编辑器中整块隐藏，原文件仍可逆',()=>{
+ const f=require('../features/records/friendly-metadata');
+ const exercise=require('../features/records/exercise-model');
+ const expense=require('../features/records/expense-model');
+ const raw=expense.write(exercise.writeRecords(doc+'\n',[{id:'e1',project:'走路',minutes:10,content:'',details:''}]),{records:[],skipped:['fixed-1-2026-09-08']});
+ const folded=f.fold(raw);
+ assert.ok(f.equivalent(folded,raw));
+ const hidden=h.getTaskMetadataEditorRanges(folded);
+ for(const range of f.ranges(folded))assert.ok(hidden.some(item=>item.from===range.from&&item.to===range.to&&item.block));
+ const state=EditorState.create({doc:folded,extensions:[editorLivePreviewField,h.createTaskMetadataEditorExtension()]});
+ assert.ok(state.doc.toString().includes('运动记录索引'));
+ assert.equal(exercise.readRecords(state.doc.toString())[0].id,'e1');
+});
